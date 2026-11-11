@@ -29,7 +29,7 @@ const RAY_FAR = 40
 const RAY_STEP = 0.05
 
 
-function imageSize(params) {
+export function imageSize(params) {
   return {
     width: Number(params?.imageWidth) || 1920,
     height: Number(params?.imageHeight) || 1200,

@@ -4,8 +4,12 @@ import { api } from '../api.js'
 import { useAppStore } from '../store.js'
 import { getImagePointFromPointer } from './drawProjectionOverlay.js'
 import { computeEpipolarGuide, evaluateGuideError } from './epipolarGuide.js'
+import { findAdjacentFrame } from './reviewQueue.js'
+import { planSnapToPoint } from './snapToPoint.js'
 import { useBall2DRangeLabels } from './usePairwiseBallPoints.js'
 import { useRallyFrameRange } from './useRallyBallData.js'
+import { useRallyNavigation } from './useRallyNavigation.js'
+import { useReviewQueue } from './useReviewQueue.js'
 
 
 /**
@@ -111,12 +115,57 @@ export function useCorrection2D({
     correctionRangeEnd,
   )
 
-  // 這份只留看得見的標註、沒有 visibility 欄位，補上才和其他來源一致
+  // 待修清單：標註一致超過時間軸上那條門檻線的格子，照時間一格一格修
+  const reviewQueue = useReviewQueue(correction2DMode)
+  const fps = useAppStore(state => state.fps) || 50
+  const { goNextRally } = useRallyNavigation(fps)
+
+  const reviewSummary = useMemo(
+    () => {
+      if (!correction2DMode) return null
+
+      const { frames } = reviewQueue
+      const position = frames.indexOf(currentFrame)
+
+      return {
+        status: reviewQueue.status,
+        threshold: reviewQueue.threshold,
+        total: frames.length,
+        // 目前這格在清單裡的第幾個（1 起算），不在清單裡是 null
+        position: position === -1 ? null : position + 1,
+        underViewedCount: reviewQueue.underViewedFrames.length,
+        prevFrame: findAdjacentFrame(frames, currentFrame, -1),
+        nextFrame: findAdjacentFrame(frames, currentFrame, 1),
+      }
+    },
+    [
+      correction2DMode,
+      reviewQueue,
+      currentFrame,
+    ],
+  )
+
+  const goToReviewFrame = direction => {
+    const target = direction < 0 ? reviewSummary?.prevFrame : reviewSummary?.nextFrame
+
+    if (target == null) return
+
+    setPlaying(false)
+    setCurrentFrame(target)
+  }
+
+  // 這格看不出來、不想修：這次不再列入待修，接著跳下一個
+  const skipReviewFrame = () => {
+    useAppStore.getState().skipReviewFrame(currentFrame)
+    goToReviewFrame(1)
+  }
+
+  // 含標成看不見的（visibility 0），參考視角才分得出「看不見」和「沒有標註」
   const correctionRangeLabelByKey = useMemo(
     () => new Map(
       (correctionRangeLabels.points || []).map(point => [
         `${point.frame}:${Number(point.camera_index)}`,
-        { ...point, visibility: 1 },
+        point,
       ]),
     ),
     [
@@ -159,6 +208,7 @@ export function useCorrection2D({
           return {
             cameraIndex,
             label: camera.label || camera.id,
+            params,
             selected,
             status,
             corrected: Boolean(correction),
@@ -284,6 +334,61 @@ export function useCorrection2D({
       activeCameraParams,
     ],
   )
+
+  // 確認 3D：目前這台的點（有修正用修正，沒有用原始標註）加上選中的
+  // 參考視角三角化成 3D 點，所有相機（含目前這台與參考視角）都改成
+  // 它的投影，算出每台要改成什麼
+  const snapPlan = useMemo(
+    () => {
+      if (!correction2DMode || !projectionAvailable) return null
+
+      const activePoint = activeCorrection || activeOriginal2D
+      const activeVisible = Boolean(activePoint && Number(activePoint.visibility) === 1)
+      const active = (
+        activeVisible
+          ? { params: activeCameraParams, u: Number(activePoint.x), v: Number(activePoint.y) }
+          : null
+      )
+
+      return planSnapToPoint({
+        active,
+        references: correction2DGuide?.references || [],
+        targets: [
+          {
+            cameraIndex: Number(activeCamera?.index),
+            label: activeCamera?.label || activeCamera?.id,
+            params: activeCameraParams,
+            status: 'ok',
+            current: active && { u: active.u, v: active.v },
+          },
+          ...correction2DReferenceOptions.map(option => ({
+            cameraIndex: option.cameraIndex,
+            label: option.label,
+            params: option.params,
+            status: option.status,
+            current: option.reference ? { u: option.reference.u, v: option.reference.v } : null,
+          })),
+        ],
+      })
+    },
+    [
+      correction2DMode,
+      projectionAvailable,
+      activeCamera,
+      activeCorrection,
+      activeOriginal2D,
+      activeCameraParams,
+      correction2DGuide,
+      correction2DReferenceOptions,
+    ],
+  )
+
+  // 最後一次確認 3D 改了哪些相機、原本的修正是什麼，復原用
+  // { matchId, frame, entries: [{ cameraIndex, previous }] }，previous 為 null 表示原本沒修正
+  const [
+    lastSnap,
+    setLastSnap,
+  ] = useState(null)
 
   const correctionOverlay = useMemo(
     () => (
@@ -423,9 +528,11 @@ export function useCorrection2D({
         },
       )
 
+      // 跳到下一個待修格；這格之後沒有待修格就照舊跳下一格
       if (correction2DAdvance) {
         setCurrentFrame(
-          payload.frame + 1
+          findAdjacentFrame(reviewQueue.frames, payload.frame, 1)
+          ?? payload.frame + 1
         )
       }
     } catch (error) {
@@ -502,6 +609,126 @@ export function useCorrection2D({
     }
   }
 
+  // 存一筆修正並同步 store 與畫面上的 2D 點
+  const storeSavedCorrection = result => {
+    useAppStore.getState().upsertBall2DCorrection(result)
+    applyCorrectionToView(
+      result.camera_index,
+      result.frame,
+      { visibility: result.visibility, x: result.x, y: result.y, corrected: true },
+    )
+  }
+
+  const storeDeletedCorrection = result => {
+    useAppStore.getState().removeBall2DCorrection(result.camera_index, result.frame)
+    applyCorrectionToView(
+      result.camera_index,
+      result.frame,
+      result.original ? { ...result.original, corrected: false } : null,
+    )
+  }
+
+  // 把 snapPlan 的改動存成其他相機的修正；記下原本的修正，復原用
+  const confirmSnapToPoint = async () => {
+    if (matchId == null || !snapPlan?.changes?.length) return
+
+    const frame = currentFrame
+    const changes = snapPlan.changes
+    const corrections = useAppStore.getState().ball2DCorrections
+
+    setCorrection2DSaving(true)
+    setCorrection2DError('')
+
+    const entries = []
+    const failed = []
+
+    await Promise.all(
+      changes.map(async change => {
+        const previous = corrections.get(change.cameraIndex)?.get(frame) || null
+
+        try {
+          const result = await api.saveBall2DCorrection(matchId, {
+            camera_index: change.cameraIndex,
+            frame,
+            ...change.payload,
+          })
+
+          if (useAppStore.getState().matchId !== matchId) return
+
+          storeSavedCorrection(result)
+          entries.push({ cameraIndex: change.cameraIndex, previous })
+        } catch (error) {
+          console.error(error)
+          failed.push(change.label)
+        }
+      }),
+    )
+
+    setCorrection2DSaving(false)
+
+    if (useAppStore.getState().matchId !== matchId) return
+
+    setLastSnap(entries.length ? { matchId, frame, entries } : null)
+
+    if (failed.length) {
+      setCorrection2DError(`確認 3D 有 ${failed.length} 台沒存成功：${failed.join('、')}`)
+      return
+    }
+
+    if (correction2DAdvance) {
+      setCurrentFrame(findAdjacentFrame(reviewQueue.frames, frame, 1) ?? frame + 1)
+    }
+  }
+
+  // 還原最後一次確認 3D：原本有修正的寫回去，原本沒有的刪掉，並跳回那一格
+  const undoSnapToPoint = async () => {
+    if (!lastSnap || lastSnap.matchId !== matchId) return
+
+    const { frame, entries } = lastSnap
+
+    setCorrection2DSaving(true)
+    setCorrection2DError('')
+    setPlaying(false)
+    setCurrentFrame(frame)
+
+    const failed = []
+
+    await Promise.all(
+      entries.map(async ({ cameraIndex, previous }) => {
+        try {
+          if (previous) {
+            storeSavedCorrection(
+              await api.saveBall2DCorrection(matchId, {
+                camera_index: cameraIndex,
+                frame,
+                visibility: previous.visibility,
+                x: previous.x,
+                y: previous.y,
+              }),
+            )
+          } else {
+            storeDeletedCorrection(await api.deleteBall2DCorrection(matchId, cameraIndex, frame))
+          }
+        } catch (error) {
+          console.error(error)
+          failed.push(cameraIndex)
+        }
+      }),
+    )
+
+    setCorrection2DSaving(false)
+
+    if (useAppStore.getState().matchId !== matchId) return
+
+    if (failed.length) {
+      setCorrection2DError(`復原時 Cam ${failed.join('、')} 沒成功，請再按一次`)
+      setLastSnap({ ...lastSnap, entries: entries.filter(entry => failed.includes(entry.cameraIndex)) })
+      return
+    }
+
+    setLastSnap(null)
+  }
+
   const handleCorrection2DPointerDown = event => {
     if (
       !correction2DMode
@@ -561,6 +788,7 @@ export function useCorrection2D({
       setCorrection2DMode(false)
       setCorrection2DError('')
       setCorrection2DExcludedIndices([])
+      setLastSnap(null)
     },
     [
       matchId,
@@ -585,6 +813,14 @@ export function useCorrection2D({
     correction2DReferenceOptions,
     correction2DGuideSummary,
     correctionOverlay,
+    snapPlan,
+    confirmSnapToPoint,
+    canUndoSnap: Boolean(lastSnap && lastSnap.matchId === matchId),
+    undoSnapToPoint,
+    reviewSummary,
+    goToReviewFrame,
+    skipReviewFrame,
+    goNextRally,
     toggleCorrection2DReference,
     markCorrection2DHidden,
     clearCorrection2D,

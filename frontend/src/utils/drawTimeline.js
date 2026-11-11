@@ -28,6 +28,38 @@ const SANS = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif'
 const MONO = 'ui-monospace, SFMono-Regular, Consolas, monospace'
 
 
+// 曲線軌道上下各留的空白，畫圖和拖門檻線換算 y 都用
+const PLOT_PAD = 8
+
+// 2D 待修門檻線（標註一致軌道）
+const THRESHOLD_COLOR = 'rgba(245,158,11,0.9)'
+
+
+/**
+ * 固定刻度的對數軌道（標註一致）上，值和 y 互換；超出刻度的貼在上下緣。
+ * 拖門檻線時 TimelinePanel 也用同一套換算。
+ */
+export function fixedLogLaneY(lane, value) {
+  const lo = Math.log10(lane.fixedRange[0])
+  const hi = Math.log10(lane.fixedRange[1])
+  const top = lane.top + PLOT_PAD
+  const bottom = lane.top + lane.height - PLOT_PAD
+  const t = Math.min(hi, Math.max(lo, Math.log10(value)))
+
+  return bottom - ((t - lo) / (hi - lo)) * (bottom - top)
+}
+
+export function fixedLogLaneValue(lane, y) {
+  const lo = Math.log10(lane.fixedRange[0])
+  const hi = Math.log10(lane.fixedRange[1])
+  const top = lane.top + PLOT_PAD
+  const bottom = lane.top + lane.height - PLOT_PAD
+  const t = Math.min(1, Math.max(0, (bottom - y) / (bottom - top)))
+
+  return 10 ** (lo + t * (hi - lo))
+}
+
+
 function formatAxisValue(value) {
   return Math.abs(value) >= 10 ? value.toFixed(0) : value.toFixed(1)
 }
@@ -62,7 +94,7 @@ export function drawTimeline({
   canvasRef, dimensions, canvasHeight, lanes, tracksBottom, scrollLeft, pxPerSec,
   trajMap, displayLookup, rallies, hits, currentTime, currentFrame,
   currentRally, activeItem, hoveredHit, draggingHit, fps, selection,
-  visibleTracks, consistencyByFrame, laneSource, getPlayheadX,
+  visibleTracks, consistencyByFrame, laneSource, getPlayheadX, review,
 }) {
   const canvas = canvasRef.current
   if (!canvas || dimensions.width === 0 || dimensions.height === 0) return
@@ -391,6 +423,28 @@ export function drawTimeline({
 
       ctx.stroke()
       ctx.setLineDash([])
+    }
+
+    // 標註一致軌道的待修門檻：一條虛線，旁邊寫門檻和要修的量
+    if (lane.metric === 'consistency' && viewsReady && review) {
+      const py = fixedLogLaneY(lane, review.threshold)
+      const text = `門檻 ${formatAxisValue(review.threshold)} px · 超過 ${review.frameCount} 格 · ${review.segmentCount} 段`
+
+      ctx.globalAlpha = 1
+      ctx.strokeStyle = THRESHOLD_COLOR
+      ctx.lineWidth = 1
+      ctx.setLineDash([4, 3])
+      ctx.beginPath()
+      ctx.moveTo(LABEL_W, py)
+      ctx.lineTo(w, py)
+      ctx.stroke()
+      ctx.setLineDash([])
+
+      ctx.font = `600 10px ${MONO}`
+      ctx.textAlign = 'left'
+      ctx.fillStyle = THRESHOLD_COLOR
+      // 線太靠上緣時字寫在線下面
+      ctx.fillText(text, LABEL_W + 6, py - 4 < lane.top + 12 ? py + 12 : py - 4)
     }
 
     ctx.restore()

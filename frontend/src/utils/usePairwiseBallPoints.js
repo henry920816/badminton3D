@@ -70,9 +70,10 @@ const viewCache = createCache(api.getPairwiseViewPoints)
 const visibleCache = createCache(api.getBall2DVisibleRows)
 
 
-// 這段範圍裡所有有 2D 標註的相機的標註點（[{ frame, camera_index, x, y }]，
-// 只留看得見的），2D 修正的引導線和時間軸的標註一致用。單格重算時
-// start = end = 那一格
+// 這段範圍裡所有有 2D 標註的相機的標註點 [{ frame, camera_index, visibility, x, y }]，
+// visibility 為 0 是標成看不見（三角化不能用，但 2D 修正要知道那台是
+// 「標成看不見」而不是「沒有標註」），2D 修正的引導線和時間軸的標註
+// 一致用。單格重算時 start = end = 那一格
 async function fetchRangeLabels(matchId, startFrame, endFrame, source) {
   const cameras = (useAppStore.getState().cameras || [])
     .filter(camera => camera?.has_ball_2d && camera?.projection)
@@ -83,8 +84,14 @@ async function fetchRangeLabels(matchId, startFrame, endFrame, source) {
 
   return perCamera
     .flat()
-    .filter(row => row && row.visibility > 0)
-    .map(row => ({ frame: row.frame, camera_index: row.camera_index, x: row.x, y: row.y }))
+    .filter(Boolean)
+    .map(row => ({
+      frame: row.frame,
+      camera_index: row.camera_index,
+      visibility: row.visibility > 0 ? 1 : 0,
+      x: row.x,
+      y: row.y,
+    }))
     .sort((a, b) => a.frame - b.frame || a.camera_index - b.camera_index)
 }
 

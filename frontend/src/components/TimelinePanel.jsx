@@ -3,8 +3,15 @@ import { api } from '../api.js'
 import { useAppStore } from '../store.js'
 import { usePairwiseViewPoints } from '../utils/usePairwiseBallPoints.js'
 import { useDisplayTrajectoryLookup, useRallyFrameRange } from '../utils/useRallyBallData.js'
-import { useLabelConsistency } from '../utils/useLabelConsistency.js'
-import { LABEL_W, RALLY_STYLES, RULER_H, drawTimeline } from '../utils/drawTimeline.js'
+import { useReviewQueue } from '../utils/useReviewQueue.js'
+import {
+  LABEL_W,
+  RALLY_STYLES,
+  RULER_H,
+  drawTimeline,
+  fixedLogLaneValue,
+  fixedLogLaneY,
+} from '../utils/drawTimeline.js'
 import { usePanelSize } from '../utils/usePanelSize.js'
 import { useRallyNavigation } from '../utils/useRallyNavigation.js'
 
@@ -334,6 +341,7 @@ export default function TimelinePanel() {
   const [draggingHit, setDraggingHit] = useState(null)
   const [isScrubbing, setIsScrubbing] = useState(false)
   const [isPanning, setIsPanning] = useState(null)
+  const [draggingThreshold, setDraggingThreshold] = useState(false)
   const [visibleTracks, setVisibleTracks] = useState(loadVisibleTracks)
 
   // 軌道開關收在下拉選單裡（攤在標題列上會擋到其他按鈕）。標題列是
@@ -402,7 +410,17 @@ export default function TimelinePanel() {
   )
 
 
-  const consistency = useLabelConsistency(visibleTracks.consistency)
+  // 標註一致軌道和它上面的待修門檻線（見 reviewQueue.js）
+  const consistency = useReviewQueue(visibleTracks.consistency)
+  const setConsistencyThreshold = useAppStore(s => s.setConsistencyThreshold)
+  const review = useMemo(
+    () => ({
+      threshold: consistency.threshold,
+      frameCount: consistency.frames.length,
+      segmentCount: consistency.segmentCount,
+    }),
+    [consistency.threshold, consistency.frames.length, consistency.segmentCount],
+  )
   const consistencySeries = useMemo(
     () => [{
       cameraIndex: null,
@@ -631,7 +649,7 @@ export default function TimelinePanel() {
     canvasRef, dimensions, canvasHeight, lanes, tracksBottom, scrollLeft, pxPerSec,
     trajMap, displayLookup, rallies, hits, currentTime, currentFrame,
     currentRally, activeItem, hoveredHit, draggingHit, fps, selection,
-    visibleTracks, consistencyByFrame, laneSource, getPlayheadX,
+    visibleTracks, consistencyByFrame, laneSource, getPlayheadX, review,
   })
 
   // 取消時要把 id 清掉：開發模式的 StrictMode 會掛載、卸載、再掛載一次，
@@ -674,6 +692,7 @@ export default function TimelinePanel() {
     consistency.status,
     consistencySeries,
     consistencyByFrame,
+    review,
     visibleTracks.reference,
   ])
 
@@ -729,6 +748,24 @@ export default function TimelinePanel() {
   const getRallyAtTime = t => rallies.find(r => t >= r.start_frame / fps && t <= r.end_frame / fps)
   const isNearPlayhead = (x) => Math.abs(x - getPlayheadX()) <= PLAYHEAD_GRAB_PX
 
+  // 標註一致軌道上的門檻線，上下各 5 px 內抓得到；回傳那條軌道
+  const thresholdLaneAtY = (y) => {
+    const lane = laneAtY(y)
+
+    if (lane?.metric !== 'consistency' || consistency.status !== 'ready' || !consistency.rows.length) return null
+
+    return Math.abs(y - fixedLogLaneY(lane, consistency.threshold)) <= 5 ? lane : null
+  }
+
+  // 小於 10 px 留一位小數，其餘取整數，拖的時候數字不會一直抖
+  const setThresholdFromY = (y) => {
+    const lane = lanes.find(item => item.id === draggingThreshold)
+    if (!lane) return
+
+    const value = fixedLogLaneValue(lane, y)
+    setConsistencyThreshold(value < 10 ? Math.round(value * 10) / 10 : Math.round(value))
+  }
+
   const startHitDrag = (hit, x) => {
     const frame = hit.new_hit_frame ?? hit.hit_frame
 
@@ -756,6 +793,13 @@ export default function TimelinePanel() {
     if (isNearPlayhead(x) || y < RULER_H) {
       setIsScrubbing(true)
       setCurrentTime(t)
+      return
+    }
+
+    const thresholdLane = thresholdLaneAtY(y)
+
+    if (thresholdLane) {
+      setDraggingThreshold(thresholdLane.id)
       return
     }
 
@@ -805,6 +849,12 @@ export default function TimelinePanel() {
       return
     }
 
+    if (draggingThreshold) {
+      setThresholdFromY(y)
+      setCursor('ns-resize')
+      return
+    }
+
     if (draggingHit) {
       pauseForTimelineDrag()
 
@@ -847,6 +897,12 @@ export default function TimelinePanel() {
       return
     }
 
+    if (thresholdLaneAtY(y)) {
+      if (hoveredHit) setHoveredHit(null)
+      setCursor('ns-resize')
+      return
+    }
+
     const hit = y < tracksBottom ? getHitAtX(x) : null
 
     if (hit) {
@@ -866,6 +922,7 @@ export default function TimelinePanel() {
 
     setIsScrubbing(false)
     setIsPanning(null)
+    setDraggingThreshold(false)
 
     if (rafPanRef.current) {
       cancelAnimationFrame(rafPanRef.current)

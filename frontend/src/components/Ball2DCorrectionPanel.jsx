@@ -22,6 +22,15 @@ function formatError(value) {
 }
 
 
+// 確認 3D 會對每台做什麼，例如「Cam 3 移 48 px」
+function formatSnapChange(change) {
+  if (change.kind === 'hide') return `${change.label} → 看不見`
+  if (change.kind === 'add') return `${change.label} 新增`
+  if (change.kind === 'unhide') return `${change.label} 看不見→標上`
+  return `${change.label} 移 ${Math.round(change.distance)} px`
+}
+
+
 /**
  * 影片面板的 2D 標註修正。修正存在獨立的表，原始資料不會被改動；
  * 2D 來源切到「修正後」時，重建與品質檢查才會用到這些修正。
@@ -45,6 +54,15 @@ export default function Ball2DCorrectionPanel({
   referenceOptions = [],
   onToggleReference,
   guideSummary,
+  review,
+  onReviewPrev,
+  onReviewNext,
+  onReviewSkip,
+  onNextRally,
+  snapPlan,
+  onConfirmSnap,
+  canUndoSnap,
+  onUndoSnap,
 }) {
   const buttonClass = (
     'h-6 px-2 rounded border border-zinc-700 bg-zinc-900 text-zinc-200 '
@@ -110,14 +128,17 @@ export default function Ball2DCorrectionPanel({
           格
         </span>
 
-        <label className="flex items-center gap-1.5 text-zinc-400 shrink-0" title="存好修正後自動跳到下一格">
+        <label
+          className="flex items-center gap-1.5 text-zinc-400 shrink-0"
+          title="存好修正後跳到下一個超過門檻的格子；後面沒有待修格就跳下一格"
+        >
           <input
             type="checkbox"
             checked={advance}
             onChange={event => onAdvanceChange(event.target.checked)}
             className="accent-amber-500"
           />
-          自動下一格
+          自動下一個
         </label>
 
         {!canClick && (
@@ -140,6 +161,78 @@ export default function Ball2DCorrectionPanel({
           ✕
         </button>
       </div>
+
+      {review && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          <span
+            className="shrink-0 text-zinc-400"
+            title="這個 rally 標註一致超過門檻的格子；門檻在時間軸「標註一致」軌道上拖虛線調整"
+          >
+            待修
+            {' '}
+            <span className="font-mono text-amber-200">
+              {review.status === 'ready'
+                ? `${review.position ?? '—'} / ${review.total}`
+                : '載入中'}
+            </span>
+            <span className="ml-1.5 font-mono text-zinc-500">
+              {`> ${review.threshold} px`}
+            </span>
+          </span>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onReviewPrev}
+              disabled={review.prevFrame == null}
+              className={buttonClass}
+              title="跳到上一個待修格"
+            >
+              ◀ 上一個
+            </button>
+            <button
+              type="button"
+              onClick={onReviewNext}
+              disabled={review.nextFrame == null}
+              className={buttonClass}
+              title="跳到下一個待修格"
+            >
+              下一個 ▶
+            </button>
+            <button
+              type="button"
+              onClick={onReviewSkip}
+              disabled={review.position == null}
+              className={buttonClass}
+              title="這格看不出來、不修：這次不再列入待修，並跳到下一個"
+            >
+              跳過
+            </button>
+          </div>
+
+          {review.status === 'ready' && review.total === 0 && (
+            <span className="flex items-center gap-1.5 shrink-0 text-emerald-300/90">
+              這個 rally 已無超過門檻的格
+              <button type="button" onClick={onNextRally} className={buttonClass}>
+                下一個 rally
+              </button>
+            </span>
+          )}
+
+          {review.underViewedCount > 0 && (
+            <span
+              className="shrink-0 text-zinc-500"
+              title="只有 1、2 台相機有標註，算不出標註一致，不列入待修；要補其他相機的標註才看得出對不對"
+            >
+              視角不足
+              {' '}
+              {review.underViewedCount}
+              {' '}
+              格
+            </span>
+          )}
+        </div>
+      )}
 
       {referenceOptions.length > 0 && (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
@@ -210,6 +303,52 @@ export default function Ball2DCorrectionPanel({
                 </span>
               )}
             </span>
+          )}
+
+          {snapPlan && (
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <button
+                type="button"
+                onClick={onConfirmSnap}
+                disabled={saving || !snapPlan.changes?.length}
+                className={`${buttonClass} ${
+                  review && snapPlan.rms > review.threshold ? 'text-rose-300' : ''
+                }`}
+                title={
+                  snapPlan.error
+                  || (
+                    '這台的點和選中的參考視角三角化出的 3D 位置是對的：'
+                    + '所有相機（含這台與參考視角）都改成這個點的投影，存成修正；'
+                    + '投影在畫面外的改成看不見。'
+                    + `\n三角化誤差 ${formatError(snapPlan.rms)}`
+                    + (review && snapPlan.rms > review.threshold ? '，超過門檻，請確認' : '')
+                    + (snapPlan.skipped.length
+                      ? `\n不改：${snapPlan.skipped.map(item => `${item.label}（${item.reason}）`).join('、')}`
+                      : '')
+                  )
+                }
+              >
+                確認 3D
+              </button>
+              <span className="font-mono text-zinc-500">
+                {snapPlan.error
+                  || (snapPlan.changes.length
+                    ? snapPlan.changes.map(formatSnapChange).join(' · ')
+                    : '所有視角都已在 3D 點上')}
+              </span>
+            </span>
+          )}
+
+          {canUndoSnap && (
+            <button
+              type="button"
+              onClick={onUndoSnap}
+              disabled={saving}
+              className={buttonClass}
+              title="還原最後一次確認 3D 改的那幾台，並跳回那一格"
+            >
+              復原上次確認
+            </button>
           )}
         </div>
       )}

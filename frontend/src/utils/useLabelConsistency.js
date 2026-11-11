@@ -12,7 +12,7 @@ import { useRallyFrameRange } from './useRallyBallData.js'
  * 每台相機的標註優先用 2D 修正的值（修正成看不見就不算那台），沒有
  * 修正才用目前 2D 來源的標註，和 2D 修正的引導線同一套。
  *
- * 回傳 { status, rows: [{ frame, value, viewCount }] }。
+ * 回傳 { status, rows: [{ frame, value, viewCount }], underViewedFrames }。
  */
 export function useLabelConsistency(enabled = true) {
   const matchId = useAppStore(state => state.matchId)
@@ -65,7 +65,7 @@ export function useLabelConsistency(enabled = true) {
       labels.status === 'ready'
         ? {
             status: 'ready',
-            rows: computeConsistencyRows({
+            ...computeConsistencyRows({
               labels: labels.points,
               corrections: ball2DCorrections,
               cameras,
@@ -73,7 +73,7 @@ export function useLabelConsistency(enabled = true) {
               endFrame,
             }),
           }
-        : { status: labels.status, rows: [] }
+        : { status: labels.status, rows: [], underViewedFrames: [] }
     ),
     [labels, cameras, ball2DCorrections, startFrame, endFrame],
   )

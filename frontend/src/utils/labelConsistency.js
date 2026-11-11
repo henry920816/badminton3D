@@ -4,25 +4,17 @@ import { multiViewConsistency, prepareReferences } from './epipolarGuide.js'
 export const CONSISTENCY_MIN_VIEWS = 3
 
 
-/**
- * 每一格的一致程度，[{ frame, value, viewCount }]。labels 是 rally 範圍的
- * 標註（只有看得見的），corrections 是 store 的 ball2DCorrections：
- * Map(cameraIndex → Map(frame → 修正))，修正成看不見的那台那格不算。
- */
-export function computeConsistencyRows({
-  labels,
-  corrections,
-  cameras,
-  startFrame,
-  endFrame,
-}) {
-  const paramsByCamera = new Map(
+function cameraParamsByIndex(cameras) {
+  return new Map(
     (cameras || [])
       .filter(camera => camera?.projection?.intrinsic && camera?.projection?.extrinsic)
       .map(camera => [Number(camera.index), camera.projection]),
   )
+}
 
-  // frame → Map(cameraIndex → { u, v })
+
+// frame → Map(cameraIndex → { u, v })，修正疊在標註上
+function collectViewsByFrame({ labels, corrections, startFrame, endFrame }) {
   const viewsByFrame = new Map()
   const viewsAt = frame => {
     if (!viewsByFrame.has(frame)) viewsByFrame.set(frame, new Map())
@@ -30,6 +22,8 @@ export function computeConsistencyRows({
   }
 
   for (const label of labels) {
+    if (Number(label.visibility) !== 1) continue
+
     viewsAt(label.frame).set(Number(label.camera_index), { u: Number(label.x), v: Number(label.y) })
   }
 
@@ -45,7 +39,29 @@ export function computeConsistencyRows({
     }
   }
 
+  return viewsByFrame
+}
+
+
+/**
+ * 每一格的一致程度 rows: [{ frame, value, viewCount }]，和只有 1、2 台
+ * 有標註、算不出一致程度的格子 underViewedFrames: [frame]。labels 是
+ * rally 範圍的標註（只有看得見的），corrections 是 store 的
+ * ball2DCorrections：Map(cameraIndex → Map(frame → 修正))，修正成看不見
+ * 的那台那格不算。
+ */
+export function computeConsistencyRows({
+  labels,
+  corrections,
+  cameras,
+  startFrame,
+  endFrame,
+}) {
+  const paramsByCamera = cameraParamsByIndex(cameras)
+  const viewsByFrame = collectViewsByFrame({ labels, corrections, startFrame, endFrame })
+
   const rows = []
+  const underViewedFrames = []
 
   for (const [frame, views] of viewsByFrame) {
     const prepared = prepareReferences(
@@ -54,7 +70,10 @@ export function computeConsistencyRows({
         .map(([cameraIndex, point]) => ({ cameraIndex, params: paramsByCamera.get(cameraIndex), ...point })),
     )
 
-    if (prepared.length < CONSISTENCY_MIN_VIEWS) continue
+    if (prepared.length < CONSISTENCY_MIN_VIEWS) {
+      if (prepared.length > 0) underViewedFrames.push(frame)
+      continue
+    }
 
     const value = multiViewConsistency(prepared)
 
@@ -62,6 +81,7 @@ export function computeConsistencyRows({
   }
 
   rows.sort((a, b) => a.frame - b.frame)
+  underViewedFrames.sort((a, b) => a - b)
 
-  return rows
+  return { rows, underViewedFrames }
 }

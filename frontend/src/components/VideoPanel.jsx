@@ -454,6 +454,14 @@ export default function VideoPanel() {
     correction2DReferenceOptions,
     correction2DGuideSummary,
     correctionOverlay,
+    snapPlan,
+    confirmSnapToPoint,
+    canUndoSnap,
+    undoSnapToPoint,
+    reviewSummary,
+    goToReviewFrame,
+    skipReviewFrame,
+    goNextRally,
     toggleCorrection2DReference,
     markCorrection2DHidden,
     clearCorrection2D,
@@ -1959,6 +1967,15 @@ export default function VideoPanel() {
             referenceOptions={correction2DReferenceOptions}
             onToggleReference={toggleCorrection2DReference}
             guideSummary={correction2DGuideSummary}
+            review={reviewSummary}
+            onReviewPrev={() => goToReviewFrame(-1)}
+            onReviewNext={() => goToReviewFrame(1)}
+            onReviewSkip={skipReviewFrame}
+            onNextRally={goNextRally}
+            snapPlan={snapPlan}
+            onConfirmSnap={confirmSnapToPoint}
+            canUndoSnap={canUndoSnap}
+            onUndoSnap={undoSnapToPoint}
           />
         )}
     </div>
