@@ -61,6 +61,28 @@ async function loadShuttlecockObject() {
   return shuttlecockObjectPromise
 }
 
+// 依 frame 排好的點，斷超過 MAX_FRAME_GAP 格就切開，回傳各段的 THREE 向量；
+// 只有一個點的段畫不成線，丟掉。和擊球偵測認定「偵測中斷」的標準一樣
+function splitAtFrameGaps(points) {
+  const result = []
+  let current = []
+
+  for (const point of points || []) {
+    const last = current[current.length - 1]
+
+    if (last && point.frame - last.frame > MAX_FRAME_GAP) {
+      if (current.length > 1) result.push(current.map(toThreeVector))
+      current = []
+    }
+
+    current.push(point)
+  }
+
+  if (current.length > 1) result.push(current.map(toThreeVector))
+
+  return result
+}
+
 function AnimatedTrajectory({ points }) {
   const currentFrame = useAppStore(s => s.currentFrame)
   const fps = useAppStore(s => s.fps) || 60
@@ -84,9 +106,10 @@ function AnimatedTrajectory({ points }) {
     }
   }, [])
 
-  // 全程路徑只跟軌跡資料有關，不隨播放位置重算
-  const pathVectors = useMemo(
-    () => (points || []).map(toThreeVector),
+  // 全程路徑只跟軌跡資料有關，不隨播放位置重算。中間有一大段沒拍到
+  // （例如純 2D 不開物理模型時沒有重建點的格子）就斷開，不拉一條直線接過去
+  const pathSegments = useMemo(
+    () => splitAtFrameGaps(points),
     [points],
   )
 
@@ -131,7 +154,7 @@ function AnimatedTrajectory({ points }) {
     }
   }, [points, currentFrame])
 
-  const trailVectors = useMemo(() => {
+  const trailSegments = useMemo(() => {
     if (!points?.length) return []
 
     const trailFrames = Math.round(BALL_TRAIL_SECONDS * fps)
@@ -141,21 +164,21 @@ function AnimatedTrajectory({ points }) {
       && frame >= currentFrame - trailFrames
     )
 
-    // 追尾走的是灰線的同一條路
-    return points
-      .filter(point => inWindow(point.frame))
-      .map(toThreeVector)
+    // 追尾走的是灰線的同一條路，斷開的地方一樣斷開
+    return splitAtFrameGaps(points.filter(point => inWindow(point.frame)))
   }, [points, currentFrame, fps])
 
-  if (pathVectors.length < 2) return null
+  if (!pathSegments.length) return null
 
   return (
     <group>
-      <Line points={pathVectors} lineWidth={1.5} color="#6b7280" opacity={0.3} transparent />
+      {pathSegments.map((segment, index) => (
+        <Line key={index} points={segment} lineWidth={1.5} color="#6b7280" opacity={0.3} transparent />
+      ))}
 
-      {trailVectors.length > 1 && (
-        <Line points={trailVectors} lineWidth={3.5} color="#fcd34d" />
-      )}
+      {trailSegments.map((segment, index) => (
+        <Line key={index} points={segment} lineWidth={3.5} color="#fcd34d" />
+      ))}
 
       {ballPos && (
         <group
@@ -211,25 +234,7 @@ function PairwiseTrajectory({ points }) {
     return point ? toThreeVector(point) : null
   }, [points, currentFrame])
 
-  const segments = useMemo(() => {
-    const result = []
-    let current = []
-
-    for (const point of points || []) {
-      const last = current[current.length - 1]
-
-      if (last && point.frame - last.frame > MAX_FRAME_GAP) {
-        if (current.length > 1) result.push(current.map(toThreeVector))
-        current = []
-      }
-
-      current.push(point)
-    }
-
-    if (current.length > 1) result.push(current.map(toThreeVector))
-
-    return result
-  }, [points])
+  const segments = useMemo(() => splitAtFrameGaps(points), [points])
 
   return (
     <group>
