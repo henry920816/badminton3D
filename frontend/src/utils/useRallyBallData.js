@@ -20,7 +20,8 @@ import {
 } from './mergeBallTrajectory.js'
 import { imagePointToRay } from './cameraProjection.js'
 import { buildBallProvenance } from './ballProvenance.js'
-import { simulateMissingFrames } from './simulateGaps.js'
+import { acceptTwoCameraContacts } from './contactSides.js'
+import { simulateMissingFrames, splitHeldBeforeServe } from './simulateGaps.js'
 import {
   RECONSTRUCTION_CAMERA_MAX_DISTANCE,
   useBall2DRangeLabels,
@@ -40,8 +41,9 @@ const MIN_PAIRWISE_PAIRS = 2
  *     重投影都在 12 px 內）
  *   2 再加只有 1 台相機拍到的格子，把先驗位置移到那條視線上（見
  *     fitSingleViewPoints）
- * 兩種都要在球場範圍內、也要和前後鄰點的飛行弧接得上（同重建點的檢查），
- * 但不拿去偵測擊球，擊球的判斷和原本一樣。
+ * 兩種都要在球場範圍內、也要和前後鄰點的飛行弧接得上（同重建點的檢查）。
+ * 2 台的點也拿去偵測擊球（純 2D 軌跡時，見 detectionPoints）；1 台的點
+ * 只有視線、沒有位置，不拿去偵測。
  *
  * 以下是完全不用 cam 3、4 時量的（現在改成只在球夠近時用，見
  * RECONSTRUCTION_CAMERA_MAX_DISTANCE）。match 1 前 30
@@ -225,12 +227,15 @@ function buildPure2DTrace({
     }
   }
 
+  // rally 開頭拿在手上的點照樣畫，但不拿去擬合飛行（見 splitHeldBeforeServe）
+  const flightObservations = splitHeldBeforeServe(observations).flight
+
   const withPhysics = fillShortGaps(
-    overlayPhysicalFlights(reconstructed, observations, fps, contacts, [], {
+    overlayPhysicalFlights(reconstructed, flightObservations, fps, contacts, [], {
       extrapolateFrames: PURE_EXTRAPOLATE_FRAMES,
       isInside: isInsideCourt,
-      // 第一個重建點之前是發球前，球在手上
-      noExtrapolateBefore: Math.min(...observations.map(point => point.frame)),
+      // 第一個飛行的點之前是發球前，球在手上
+      noExtrapolateBefore: Math.min(...flightObservations.map(point => point.frame)),
     }),
     contacts,
     PURE_FILL_GAP,
@@ -264,7 +269,7 @@ function buildPure2DTrace({
   const forward = enforceForwardFlight(snapped, contacts)
   const simulated = simulateMissingFrames({
     points: forward,
-    observations,
+    observations: flightObservations,
     contacts,
     fps,
     rangeStart: startFrame,
@@ -348,6 +353,7 @@ function useRallyBallDataValue() {
       const labelsByFrame = new Map()
 
       for (const label of labels.points) {
+        if (Number(label.visibility) !== 1) continue
         if (!projectionByCamera.has(Number(label.camera_index))) continue
         if (!labelsByFrame.has(label.frame)) labelsByFrame.set(label.frame, [])
         labelsByFrame.get(label.frame).push(label)
@@ -384,17 +390,45 @@ function useRallyBallDataValue() {
     [labels, pairwise, projectionByCamera],
   )
 
+  // 擊球偵測用的點：純 2D 軌跡用了 2 台相機的點時，偵測也要用同一批。
+  // 切段（擊球）和被切段的點必須是同一批：只用 2 組以上的點偵測時，
+  // 這種點中斷的地方（例如 match 69 第 1 個 rally 432 之後下一個在 497）
+  // 擊球後沒有點，回擊偵測不到，2 台的點卻已經畫出折返，鉛直面、內插、
+  // 不回飛、平滑就會跨過擊球，把軌跡壓平又拉歪
+  const detectionPoints = useMemo(
+    () => {
+      const pure = trajectoryDisplaySource === 'pure2d' && !repairMode
+
+      if (!pure || !extraViews.twoCamera || !twoCameraPoints.length) return pairwisePoints
+
+      return [...pairwisePoints, ...twoCameraPoints].sort((a, b) => a.frame - b.frame)
+    },
+    [trajectoryDisplaySource, repairMode, extraViews, pairwisePoints, twoCameraPoints],
+  )
+
   const flightPath = useMemo(
     () => {
       if (pairwise.status === 'loading') return { contacts: [], outliers: [], fromPairwise: false }
 
-      if (pairwisePoints.length) {
-        const analysis = buildBallFlightPath(pairwisePoints, fps, PAIRWISE_FLIGHT_OPTIONS)
+      if (detectionPoints.length) {
+        const analysis = buildBallFlightPath(detectionPoints, fps, PAIRWISE_FLIGHT_OPTIONS)
+
+        // 用了 2 台的點：只靠它們才抓到的擊球要換邊或方向對才採用
+        // （見 contactSides.js），2 台的點雜訊大，會多出假擊球
+        const contacts = detectionPoints === pairwisePoints
+          ? analysis.contacts
+          : acceptTwoCameraContacts(
+              analysis.contacts,
+              pairwisePoints.length
+                ? buildBallFlightPath(pairwisePoints, fps, PAIRWISE_FLIGHT_OPTIONS).contacts
+                : [],
+              detectionPoints,
+            )
 
         return {
           ...analysis,
           fromPairwise: true,
-          contacts: analysis.contacts.map(contact => ({
+          contacts: contacts.map(contact => ({
             ...contact,
             anchor: contact.lastPositionBefore,
           })),
@@ -405,7 +439,7 @@ function useRallyBallDataValue() {
       // 球拍只轉拍面法線
       return { ...buildBallFlightPath(points, fps), fromPairwise: false }
     },
-    [pairwise.status, pairwisePoints, points, fps],
+    [pairwise.status, detectionPoints, pairwisePoints, points, fps],
   )
 
   // 顯示用的軌跡。trace 除了最後的結果，也留下每一步的中間結果

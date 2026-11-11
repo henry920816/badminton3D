@@ -6,8 +6,8 @@
  *
  *   1. 每段飛行（以擊球切段）的重建點擬合物理軌跡；接不起來的段先試著
  *      拆成兩段飛行（多半是段內漏抓了一次擊球），再不行就放寬條件擬合
- *   2. 相鄰兩段飛行之間：各自沿著物理軌跡往對方推，在擊球那一格交接；
- *      漏抓的擊球不知道在哪一格，就取兩條軌跡最靠近的那一格。兩邊在
+ *   2. 相鄰兩段飛行之間：各自沿著物理軌跡往對方推，在兩條軌跡最靠近的
+ *      那一格交接（有偵測到的擊球時只在它前後 2 格內找）。兩邊在
  *      交接處對不上的差距，平均分給兩邊往外推的格子，交接處就接得上
  *   3. 最後一段之後：往外推到球落地或出界為止。第一個重建點之前是發球前，
  *      球還拿在發球員手上，不是在飛：不往回推（往回推會變成一條憑空飛起
@@ -16,9 +16,15 @@
  *      match 1 前 20 個 rally：第一次擊球前多半有 5~9 個重建點，速度約
  *      3 m/s、離地從 1.0 掉到 0.75 公尺 —— 發球員放開球、球往下掉；
  *      再之前（rally 開始到第一個重建點，20~60 格）沒有標註，球在手上
- *   4. 還剩的空檔：兩側的點之間接一條只受重力的拋物線（等加速度、不計
- *      阻力）。只用兩端的位置，不用速度 —— 用相鄰兩格差分出來的速度有
+ *   4. 還剩的空檔：兩側的點之間接一條含空氣阻力（k = 0.22）、剛好通過
+ *      兩端的羽球軌跡（牛頓法解初速）；解不出來或飛出範圍才退回只受重力
+ *      的拋物線。只用兩端的位置，不用速度 —— 用相鄰兩格差分出來的速度有
  *      雜訊，乘上很長的空檔會讓曲線鼓出去好幾公尺
+ *
+ *      只受重力的拋物線水平速度固定、左右對稱，不像羽球（出手快、被阻力
+ *      很快減速、最後陡降）。match 69 第 2 個 rally 1022→1086 的 63 格：
+ *      含阻力的版本只用兩端位置，算出的頭尾速度（每格 0.65 / 0.11 m）就
+ *      和空檔兩側實測的（0.63 / 0.10 m）吻合；重力拋物線是固定 0.16 m
  *
  * 補出來的點 source 都是 'simulated'，method 說明是哪一種：
  *   split    拆成兩段後的物理擬合（段內）
@@ -26,19 +32,25 @@
  *   bridge   往擊球推、在擊球處交接
  *   extend   最後一段之後往外推
  *   hold     發球前，固定在第一個重建點的位置
- *   arc      兩側的點之間接一條重力拋物線
+ *   drag     兩側的點之間接一條含阻力的羽球軌跡
+ *   arc      含阻力的解不出來時，兩側的點之間接一條重力拋物線
  * 越後面的越不可靠。
  *
  * match 1 前 15 個 rally：rally 格數 5863，顯示 5514（94%），第一個到最後
  * 一個重建點之間全部補滿。藏掉連續 10 / 20 格真的重建點、看補回來差多少
  * （中位數 / p90，公分）：
  *   split    20 格  3.4 / 5.4
- *   arc      10 格  7.9 / 19      20 格 23.5 / 59
+ *   arc      10 格  7.9 / 19      20 格 23.5 / 59（改成 drag 之前量的）
  *   extend   10 格 20.5 / 45      20 格 18.7 / 51
  * （bridge 在這個測試裡沒有樣本：藏起來的格子都不在擊球附近。）
  * 每個 rally 計算約 0.6 秒（最久 1.2 秒），之後同一批點的擬合有快取。
  */
-import { fitPhysicalFlight } from './physicsFlight.js'
+import { MAX_FRAME_GAP } from './ballPath.js'
+import { dragFlightBetween, fitPhysicalFlight } from './physicsFlight.js'
+
+// 補空檔時用的阻力係數 k（1/m）。match 69 擬合出來的飛行多在 0.22~0.25，
+// 對應終端速度約 6.5 m/s
+const GAP_DRAG = 0.22
 
 const FLOOR_Y = 0.5
 
@@ -55,6 +67,44 @@ const RELAXED_OPTIONS = { maxRms: 0.25, minInlierRatio: 0.5, outlierDistance: 0.
 // 往外推時，交接處兩邊差超過這個距離（公尺）就不信推出來的結果，改用
 // 重力拋物線接
 const MAX_BRIDGE_MISMATCH = 1.5
+
+// 有偵測到的擊球時，交接格在擊球時間前後這麼多格內找兩條軌跡最靠近的
+const SWITCH_SEARCH_FRAMES = 2
+
+// 拿在手上的點：彼此離第一個點不超過這麼遠（公尺），離地不超過這麼高
+const HELD_MAX_SPREAD = 0.3
+const HELD_MAX_HEIGHT = 1.5
+
+
+/**
+ * rally 開頭發球員拿著球的點：觀測點裡第一段（到第一個超過
+ * MAX_FRAME_GAP 格的空檔為止）如果幾乎不動、高度在手上的範圍，就是球
+ * 還拿在手上，不是在飛。
+ *
+ * 這些點不能拿去擬合飛行：match 69 第 6 個 rally 開頭 4210~4212 拍到手上
+ * 的球，接著 59 格沒拍到才發球（4272 起）。它們混進發球那段，整段擬合
+ * 不起來（拿掉後 RMS 4 公分），中間的空檔還會被當成一次飛行補出一個
+ * 飛到 2.75 公尺的小山丘。
+ *
+ * 回傳 { held, flight }，都依 frame 排序；沒有拿在手上的點時 held 是空的。
+ */
+export function splitHeldBeforeServe(observations) {
+  const sorted = [...(observations || [])].sort((a, b) => a.frame - b.frame)
+  const gapIndex = sorted.findIndex((point, i) => i > 0 && point.frame - sorted[i - 1].frame > MAX_FRAME_GAP)
+
+  if (gapIndex <= 0) return { held: [], flight: sorted }
+
+  const prefix = sorted.slice(0, gapIndex)
+  const first = prefix[0]
+  const isHeld = prefix.every(point => (
+    distance(point, first) <= HELD_MAX_SPREAD
+    && FLOOR_Y - point.y <= HELD_MAX_HEIGHT
+  ))
+
+  return isHeld
+    ? { held: prefix, flight: sorted.slice(gapIndex) }
+    : { held: [], flight: sorted }
+}
 
 // 往外推的軌跡要留在這個範圍內（比球場大一些），出去就停
 const WORLD_LIMIT = { x: 6, z: 9, minY: -14 }
@@ -168,23 +218,26 @@ export function simulateMissingFrames({ points, observations, contacts, fps, ran
     for (let frame = gapStart; frame <= gapEnd; frame += 1) if (byFrame.has(frame)) { occupied = true; break }
     if (occupied) continue
 
+    // 在兩條軌跡最靠近的那一格交接。有偵測到的擊球時只在它前後
+    // SWITCH_SEARCH_FRAMES 格內找：擊球時間是從有雜訊的點估的，常差一格，
+    // 直接在 ceil(擊球時間) 交接的話兩條軌跡可能還差一公尺多，平均分給
+    // 兩邊之後擊球前的球會被拉向球網、擊球處變成一格大跳（match 69 第 1 個
+    // rally：擊球估在 434，兩條軌跡在 433 只差 0.23 m、434 差 1.26 m）。
+    // 漏抓的擊球不知道在哪，整個空檔找
     const contact = breakFrames.find(frame => frame > before.endFrame && frame <= after.startFrame)
+    const searchStart = contact != null ? Math.max(gapStart, Math.ceil(contact) - SWITCH_SEARCH_FRAMES) : gapStart
+    const searchEnd = contact != null ? Math.min(gapEnd + 1, Math.ceil(contact) + SWITCH_SEARCH_FRAMES) : gapEnd + 1
     let switchFrame
+    let closest = Infinity
 
-    if (contact != null) {
-      switchFrame = Math.ceil(contact)
-    } else {
-      // 漏抓的擊球：兩條軌跡最靠近的那一格
-      let closest = Infinity
-      for (let frame = gapStart; frame <= gapEnd + 1; frame += 1) {
-        const a = before.extrapolateTo(frame)
-        const b = after.extrapolateTo(frame)
-        if (!a || !b) continue
-        const d = distance(a, b)
-        if (d < closest) {
-          closest = d
-          switchFrame = frame
-        }
+    for (let frame = searchStart; frame <= searchEnd; frame += 1) {
+      const a = before.extrapolateTo(frame)
+      const b = after.extrapolateTo(frame)
+      if (!a || !b) continue
+      const d = distance(a, b)
+      if (d < closest) {
+        closest = d
+        switchFrame = frame
       }
     }
 
@@ -222,12 +275,22 @@ export function simulateMissingFrames({ points, observations, contacts, fps, ran
     if (valid) for (const [frame, position] of filled) setIfEmpty(frame, position, 'bridge')
   }
 
-  // 3. 發球前固定在第一個重建點；最後一段之後推到落地或出界
+  // 3. 發球前（第一個飛行的觀測點之前）球在發球員手上：空著的格子固定在
+  //    前一個有的位置（拿在手上的點，見 splitHeldBeforeServe；還沒有的話用
+  //    第一個點）；最後一段之後推到落地或出界
   const firstFrame = Math.min(...byFrame.keys())
+  const flightStart = Math.min(...observations.map(point => point.frame))
 
   if (Number.isFinite(firstFrame)) {
-    const held = byFrame.get(firstFrame)
-    for (let frame = rangeStart; frame < firstFrame; frame += 1) setIfEmpty(frame, held, 'hold')
+    let held = byFrame.get(firstFrame)
+
+    for (let frame = rangeStart; frame < Math.max(firstFrame, flightStart); frame += 1) {
+      if (byFrame.has(frame)) {
+        held = byFrame.get(frame)
+        continue
+      }
+      setIfEmpty(frame, held, 'hold')
+    }
   }
 
   if (flights.length) {
@@ -245,7 +308,8 @@ export function simulateMissingFrames({ points, observations, contacts, fps, ran
     }
   }
 
-  // 4. 還剩的空檔：兩側的點之間接重力拋物線
+  // 4. 還剩的空檔：兩側的點之間接一條含空氣阻力、剛好通過兩端的羽球
+  //    軌跡；解不出來或飛出範圍才退回只受重力的拋物線
   const frames = [...byFrame.keys()].sort((a, b) => a - b)
 
   for (let i = 0; i + 1 < frames.length; i += 1) {
@@ -256,6 +320,12 @@ export function simulateMissingFrames({ points, observations, contacts, fps, ran
     const p0 = byFrame.get(start)
     const p1 = byFrame.get(end)
     const span = end - start
+    const dragPath = dragFlightBetween(p0, p1, span, fps, GAP_DRAG)
+
+    if (dragPath && dragPath.every(insideWorld)) {
+      dragPath.forEach((position, k) => setIfEmpty(start + 1 + k, position, 'drag'))
+      continue
+    }
 
     for (let frame = start + 1; frame < end; frame += 1) {
       setIfEmpty(frame, gravityArcPoint(p0, p1, frame - start, span, fps), 'arc')

@@ -202,6 +202,78 @@ function levenbergMarquardt(initial, observations, startFrame, endFrame, fps) {
 }
 
 
+// 兩點之間的阻力軌跡：初速用牛頓法解到誤差小於這個值（公尺）就停
+const BETWEEN_TOLERANCE = 1e-4
+const BETWEEN_MAX_ITERATIONS = 30
+const BETWEEN_JACOBIAN_STEP = 1e-4
+
+
+/**
+ * 從 p0（第 0 格）出發、第 frames 格剛好到 p1，只受重力與阻力
+ * （a = g − k|v|v，k = drag）的軌跡。只知道兩端位置時用：初速有 3 個
+ * 未知數、終點有 3 個條件，用牛頓法解。
+ *
+ * 回傳第 1 ~ frames − 1 格的位置 [{ x, y, z }]，解不出來回傳 null。
+ */
+export function dragFlightBetween(p0, p1, frames, fps, drag) {
+  if (!(frames >= 2)) return null
+
+  const duration = frames / fps
+  const dt = 1 / fps / SUBSTEPS
+
+  const flyFrom = (velocity) => {
+    let state = [p0.x, p0.y, p0.z, ...velocity]
+    const positions = []
+
+    for (let frame = 1; frame <= frames; frame += 1) {
+      for (let i = 0; i < SUBSTEPS; i += 1) state = step(state, drag, dt)
+      if (!state.every(Number.isFinite)) return null
+      positions.push({ x: state[0], y: state[1], z: state[2] })
+    }
+
+    return positions
+  }
+
+  // 起點：只受重力的拋物線初速
+  let velocity = [
+    (p1.x - p0.x) / duration,
+    (p1.y - p0.y) / duration - 0.5 * GRAVITY * duration,
+    (p1.z - p0.z) / duration,
+  ]
+
+  for (let iteration = 0; iteration < BETWEEN_MAX_ITERATIONS; iteration += 1) {
+    const path = flyFrom(velocity)
+    if (!path) return null
+
+    const end = path[frames - 1]
+    const miss = [end.x - p1.x, end.y - p1.y, end.z - p1.z]
+
+    if (Math.hypot(...miss) < BETWEEN_TOLERANCE) return path.slice(0, frames - 1)
+
+    // 數值 Jacobian：終點對初速各分量的偏微分，jacobian[row][column]
+    const jacobian = [[], [], []]
+
+    for (let column = 0; column < 3; column += 1) {
+      const nudged = velocity.slice()
+      nudged[column] += BETWEEN_JACOBIAN_STEP
+      const shifted = flyFrom(nudged)?.[frames - 1]
+      if (!shifted) return null
+
+      jacobian[0][column] = (shifted.x - end.x) / BETWEEN_JACOBIAN_STEP
+      jacobian[1][column] = (shifted.y - end.y) / BETWEEN_JACOBIAN_STEP
+      jacobian[2][column] = (shifted.z - end.z) / BETWEEN_JACOBIAN_STEP
+    }
+
+    const delta = solve(jacobian, miss.map(value => -value))
+    if (!delta || !delta.every(Number.isFinite)) return null
+
+    velocity = velocity.map((value, i) => value + delta[i])
+  }
+
+  return null
+}
+
+
 // 擬合的起點：初速分別用「頭尾兩點的拋物線」和「頭幾點的差分」估，取
 // 殘差最小的結果。阻力也試過 0.1 / 0.2 / 0.5 三個起點，match 1 實測結果
 // 完全一樣，只是慢三倍，所以只用 INITIAL_DRAG
