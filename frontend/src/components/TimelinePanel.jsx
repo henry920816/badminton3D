@@ -6,7 +6,6 @@ import { useDisplayTrajectoryLookup, useRallyFrameRange } from '../utils/useRall
 import { useReviewQueue } from '../utils/useReviewQueue.js'
 import {
   LABEL_W,
-  RALLY_STYLES,
   RULER_H,
   drawTimeline,
   fixedLogLaneValue,
@@ -14,7 +13,7 @@ import {
 } from '../utils/drawTimeline.js'
 import { usePanelSize } from '../utils/usePanelSize.js'
 import { useRallyNavigation } from '../utils/useRallyNavigation.js'
-import { rallyStyleKey } from '../utils/rallyProgress.js'
+import RallyReviewBar from './RallyReviewBar.jsx'
 
 
 // matplotlib 的 tab10，和 triangulation_3Dline.py 各視角的配色一樣
@@ -949,10 +948,6 @@ export default function TimelinePanel() {
     }
   }
 
-  const rallyStatusColor = currentRally
-    ? (RALLY_STYLES[rallyStyleKey(currentRally, rallyReviews)] || RALLY_STYLES.default)[1]
-    : null
-
   const headerButton = 'h-7 px-2 flex items-center justify-center text-[11px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors'
 
   return (
@@ -981,15 +976,7 @@ export default function TimelinePanel() {
             ))}
           </div>
 
-          {currentRally && (
-            <div className="hidden lg:flex items-center gap-1.5 h-7 px-2 rounded-md border border-zinc-800 bg-zinc-900 text-[11px] text-zinc-300 shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full" style={{ background: rallyStatusColor }} />
-              R{currentRally.rally_index}
-              <span className="text-zinc-500 font-mono">
-                {((currentRally.end_frame - currentRally.start_frame) / fps).toFixed(1)}s
-              </span>
-            </div>
-          )}
+          <RallyReviewBar currentRally={currentRally} fps={fps} onNavigate={ensureTimeVisible} />
 
           {draggingHit?.currentFrame !== undefined && (
             <div className="text-[11px] text-amber-300 font-semibold px-2 h-7 flex items-center bg-amber-500/10 border border-amber-500/30 rounded-md shrink-0">

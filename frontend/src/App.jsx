@@ -249,6 +249,7 @@ export default function App() {
         )
 
         // 載入每個 rally 的完成狀態，並跳到第一個還沒完成的 rally
+        useAppStore.getState().setRallyReviews(matchId, [])
         try {
           const { reviews } = await api.listRallyReviews(matchId)
           const state = useAppStore.getState()
