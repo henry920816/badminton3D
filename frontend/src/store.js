@@ -244,18 +244,11 @@ export const useAppStore = create(
     },
 
     // 2D 待修清單（見 reviewQueue.js）：標註一致超過這個門檻（px）的格子
-    // 要回去修，時間軸上拖門檻線改；跳過的格子這次不再列入，換資料集清掉
+    // 要回去修，時間軸上拖門檻線改
     consistencyThreshold: DEFAULT_CONSISTENCY_THRESHOLD_PX,
-    reviewSkippedFrames: new Set(),
 
     setConsistencyThreshold: value => {
       set({ consistencyThreshold: clampConsistencyThreshold(value) })
-    },
-
-    skipReviewFrame: frame => {
-      const skipped = new Set(get().reviewSkippedFrames)
-      skipped.add(frame)
-      set({ reviewSkippedFrames: skipped })
     },
 
     removeBall2DCorrection: (cameraIndex, frame) => {
@@ -1048,7 +1041,6 @@ export const useAppStore = create(
         ball2DByCameraFrame: new Map(),
         loadedBall2DCameras: new Set(),
         ball2DCorrections: new Map(),
-        reviewSkippedFrames: new Set(),
         smplReplayBySegmentId: new Map(),
       })
     },

@@ -27,6 +27,7 @@ import {
 } from '../utils/usePairwiseBallPoints.js'
 
 import Ball2DCorrectionPanel from './Ball2DCorrectionPanel.jsx'
+import FullCourtVideos from './FullCourtVideos.jsx'
 import Magnifier from './Magnifier.jsx'
 import {
   drawProjectionOverlay,
@@ -72,6 +73,21 @@ function OverlayDot({ color, active }) {
     />
   )
 }
+
+
+// 全場畫面的相機組合（相機編號）：同一條邊線上、位置對稱的兩台，近半場那台
+// 拍近半場（z < 0）、遠半場那台拍遠半場。match 69 量的（各自那半場、離地
+// 4.5 m 以內的涵蓋率）：
+//   8 / 7  左邊線 z ±4，斜看對面半場，約 70%
+//   5 / 2  右邊線，同上
+//   6 / 0  左邊線靠球網（z ∓0.9），約 56~59%
+//   1 / 9  右邊線，同上
+const FULL_COURT_PAIRS = [
+  { id: '8+7', near: 8, far: 7, label: '全場 8+7' },
+  { id: '5+2', near: 5, far: 2, label: '全場 5+2' },
+  { id: '0+6', near: 6, far: 0, label: '全場 0+6' },
+  { id: '1+9', near: 1, far: 9, label: '全場 1+9' },
+]
 
 
 function resolveVideoUrl(url) {
@@ -448,20 +464,15 @@ export default function VideoPanel() {
     correction2DAdvance,
     setCorrection2DAdvance,
     ball2DCorrections,
-    activeCorrectionMap,
     activeCorrection,
     activeOriginal2D,
     correction2DReferenceOptions,
-    correction2DGuideSummary,
     correctionOverlay,
     snapPlan,
     confirmSnapToPoint,
     canUndoSnap,
     undoSnapToPoint,
-    reviewSummary,
-    goToReviewFrame,
-    skipReviewFrame,
-    goNextRally,
+    reviewThreshold,
     toggleCorrection2DReference,
     markCorrection2DHidden,
     clearCorrection2D,
@@ -510,6 +521,43 @@ export default function VideoPanel() {
       localVideoSrcMap,
     ],
   )
+
+  // 全場畫面（見 FullCourtVideos）：兩台各拍半場的相機並排同步播放。
+  // null 是一般的單一相機；選了組合時，近半場那台當播放時鐘
+  const [
+    fullCourtPairId,
+    setFullCourtPairId,
+  ] = useState(null)
+
+  const sourceOf = camera => (
+    camera
+      ? localVideoSrcMap[camera.id] || resolveVideoUrl(camera.video_url || camera.url)
+      : null
+  )
+
+  const fullCourt = useMemo(
+    () => {
+      const pair = FULL_COURT_PAIRS.find(item => item.id === fullCourtPairId)
+      if (!pair) return null
+
+      const cameraOf = index => safeCameras.find(camera => Number(camera.index) === index) || null
+      const nearCamera = cameraOf(pair.near)
+      const farCamera = cameraOf(pair.far)
+
+      return {
+        pair,
+        near: { camera: nearCamera, source: sourceOf(nearCamera) },
+        far: { camera: farCamera, source: sourceOf(farCamera) },
+      }
+    },
+    // sourceOf 只讀 localVideoSrcMap
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fullCourtPairId, safeCameras, localVideoSrcMap],
+  )
+
+  // 播放時鐘那支影片的相機與來源：全場畫面時是近半場那台
+  const clockCamera = fullCourt ? fullCourt.near.camera : activeCamera
+  const clockSource = fullCourt ? fullCourt.near.source : activeSource
 
   const activeVideoIdentity = (
     activeCamera?.id
@@ -888,7 +936,22 @@ export default function VideoPanel() {
     setPlaying(false)
   }
 
+  // 全場畫面只看影片：2D 修復 / 修正要點在單一相機的畫面上，先關掉
+  const toggleFullCourt = pairId => {
+    const next = fullCourtPairId === pairId ? null : pairId
+
+    if (next) {
+      exitRepair2DMode()
+      exitCorrection2DMode()
+    }
+
+    setFullCourtPairId(next)
+    forgetVideoFrame()
+  }
+
   const switchCamera = cameraId => {
+    setFullCourtPairId(null)
+
     setActiveCamera(
       cameraId
     )
@@ -905,9 +968,9 @@ export default function VideoPanel() {
     forgetVideoFrame,
   } = useVideoClock({
     videoRef,
-    activeCamera,
-    activeCameraId,
-    activeSource,
+    activeCamera: clockCamera,
+    activeCameraId: clockCamera?.id,
+    activeSource: clockSource,
     fps,
     currentFrame,
     playing,
@@ -1079,7 +1142,8 @@ export default function VideoPanel() {
           {safeCameras.map(
             camera => {
               const isActive = (
-                activeCamera?.id
+                !fullCourt
+                && activeCamera?.id
                 === camera.id
               )
 
@@ -1182,6 +1246,39 @@ export default function VideoPanel() {
               )
             },
           )}
+
+          {/* 全場畫面：兩台各拍半場的相機並排同步播放 */}
+          <span className="mx-1 h-4 w-px shrink-0 bg-zinc-800" />
+          {FULL_COURT_PAIRS.map(pair => {
+            const active = fullCourtPairId === pair.id
+            const available = [pair.near, pair.far].every(index => (
+              safeCameras.some(camera => Number(camera.index) === index)
+            ))
+
+            return (
+              <button
+                key={pair.id}
+                type="button"
+                disabled={!available}
+                onClick={() => toggleFullCourt(pair.id)}
+                className={[
+                  'px-2.5 py-1 rounded text-xs border shrink-0 transition-colors',
+                  'disabled:opacity-40 disabled:cursor-not-allowed',
+                  active
+                    ? 'bg-sky-700 text-white border-sky-700'
+                    : 'bg-zinc-800 text-zinc-100 border-zinc-700 hover:bg-zinc-700',
+                ].join(' ')}
+                title={
+                  available
+                    ? `cam ${pair.near}（近半場）和 cam ${pair.far}（遠半場）並排同步播放，看整個球場。`
+                      + '\n全場畫面只看影片，2D 修復 / 修正和疊圖要切回單一相機；再按一次或點相機編號回到單一相機'
+                    : `這個資料集沒有 cam ${pair.near} 或 cam ${pair.far}`
+                }
+              >
+                {pair.label}
+              </button>
+            )
+          })}
         </div>
 
         <label
@@ -1232,6 +1329,16 @@ export default function VideoPanel() {
           relative
         "
       >
+        {fullCourt ? (
+          <FullCourtVideos
+            near={fullCourt.near}
+            far={fullCourt.far}
+            clockVideoRef={videoRef}
+            onTimeUpdate={handleTimeUpdate}
+            onClick={togglePlaying}
+          />
+        ) : (
+          <>
         {activeSource && (
           <div
             className="
@@ -1495,6 +1602,8 @@ export default function VideoPanel() {
               getContentRect={getVideoContentRect}
             />
           </div>
+        )}
+          </>
         )}
 
         {activeSource
@@ -1960,18 +2069,12 @@ export default function VideoPanel() {
             error={correction2DError}
             advance={correction2DAdvance}
             onAdvanceChange={setCorrection2DAdvance}
-            correctionCount={activeCorrectionMap?.size || 0}
             onMarkHidden={markCorrection2DHidden}
             onClear={clearCorrection2D}
             onClose={toggleCorrection2DMode}
             referenceOptions={correction2DReferenceOptions}
             onToggleReference={toggleCorrection2DReference}
-            guideSummary={correction2DGuideSummary}
-            review={reviewSummary}
-            onReviewPrev={() => goToReviewFrame(-1)}
-            onReviewNext={() => goToReviewFrame(1)}
-            onReviewSkip={skipReviewFrame}
-            onNextRally={goNextRally}
+            threshold={reviewThreshold}
             snapPlan={snapPlan}
             onConfirmSnap={confirmSnapToPoint}
             canUndoSnap={canUndoSnap}

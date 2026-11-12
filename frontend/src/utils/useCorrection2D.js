@@ -3,12 +3,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api.js'
 import { useAppStore } from '../store.js'
 import { getImagePointFromPointer } from './drawProjectionOverlay.js'
-import { computeEpipolarGuide, evaluateGuideError } from './epipolarGuide.js'
+import { computeEpipolarGuide } from './epipolarGuide.js'
 import { findAdjacentFrame } from './reviewQueue.js'
 import { planSnapToPoint } from './snapToPoint.js'
 import { useBall2DRangeLabels } from './usePairwiseBallPoints.js'
 import { useRallyFrameRange } from './useRallyBallData.js'
-import { useRallyNavigation } from './useRallyNavigation.js'
 import { useReviewQueue } from './useReviewQueue.js'
 
 
@@ -115,50 +114,9 @@ export function useCorrection2D({
     correctionRangeEnd,
   )
 
-  // 待修清單：標註一致超過時間軸上那條門檻線的格子，照時間一格一格修
+  // 待修清單：標註一致超過時間軸上那條門檻線的格子；勾「自動下一個」時，
+  // 存好修正就跳到下一個待修格
   const reviewQueue = useReviewQueue(correction2DMode)
-  const fps = useAppStore(state => state.fps) || 50
-  const { goNextRally } = useRallyNavigation(fps)
-
-  const reviewSummary = useMemo(
-    () => {
-      if (!correction2DMode) return null
-
-      const { frames } = reviewQueue
-      const position = frames.indexOf(currentFrame)
-
-      return {
-        status: reviewQueue.status,
-        threshold: reviewQueue.threshold,
-        total: frames.length,
-        // 目前這格在清單裡的第幾個（1 起算），不在清單裡是 null
-        position: position === -1 ? null : position + 1,
-        underViewedCount: reviewQueue.underViewedFrames.length,
-        prevFrame: findAdjacentFrame(frames, currentFrame, -1),
-        nextFrame: findAdjacentFrame(frames, currentFrame, 1),
-      }
-    },
-    [
-      correction2DMode,
-      reviewQueue,
-      currentFrame,
-    ],
-  )
-
-  const goToReviewFrame = direction => {
-    const target = direction < 0 ? reviewSummary?.prevFrame : reviewSummary?.nextFrame
-
-    if (target == null) return
-
-    setPlaying(false)
-    setCurrentFrame(target)
-  }
-
-  // 這格看不出來、不想修：這次不再列入待修，接著跳下一個
-  const skipReviewFrame = () => {
-    useAppStore.getState().skipReviewFrame(currentFrame)
-    goToReviewFrame(1)
-  }
 
   // 含標成看不見的（visibility 0），參考視角才分得出「看不見」和「沒有標註」
   const correctionRangeLabelByKey = useMemo(
@@ -305,33 +263,6 @@ export function useCorrection2D({
       projectionAvailable,
       activeCameraParams,
       correction2DReferences,
-    ],
-  )
-
-  // 修正點和參考視角一起三角化的誤差，讓使用者點完馬上知道和參考合不合
-  const correction2DGuideSummary = useMemo(
-    () => {
-      if (!correction2DGuide) return null
-
-      return {
-        referenceCount: correction2DGuide.references.length,
-        minimumError: correction2DGuide.minimum?.error ?? null,
-        correctionError: (
-          Number(activeCorrection?.visibility) === 1
-            ? evaluateGuideError(
-                activeCameraParams,
-                correction2DGuide.references,
-                Number(activeCorrection.x),
-                Number(activeCorrection.y),
-              ).error
-            : null
-        ),
-      }
-    },
-    [
-      correction2DGuide,
-      activeCorrection,
-      activeCameraParams,
     ],
   )
 
@@ -811,16 +742,13 @@ export function useCorrection2D({
     activeCorrection,
     activeOriginal2D,
     correction2DReferenceOptions,
-    correction2DGuideSummary,
     correctionOverlay,
     snapPlan,
     confirmSnapToPoint,
     canUndoSnap: Boolean(lastSnap && lastSnap.matchId === matchId),
     undoSnapToPoint,
-    reviewSummary,
-    goToReviewFrame,
-    skipReviewFrame,
-    goNextRally,
+    // 確認 3D 的三角化誤差超過待修門檻時，面板提醒
+    reviewThreshold: reviewQueue.threshold,
     toggleCorrection2DReference,
     markCorrection2DHidden,
     clearCorrection2D,
