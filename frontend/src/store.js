@@ -6,6 +6,8 @@ import {
   clampConsistencyThreshold,
   DEFAULT_CONSISTENCY_THRESHOLD_PX,
 } from './utils/reviewQueue.js'
+import { api } from './api.js'
+import { applyReview, removeReview } from './utils/rallyProgress.js'
 
 
 const BALL_2D_SOURCE_KEY = 'badminton3d.ball2DSource'
@@ -249,6 +251,35 @@ export const useAppStore = create(
 
     setConsistencyThreshold: value => {
       set({ consistencyThreshold: clampConsistencyThreshold(value) })
+    },
+
+    // 每個 rally 的 2D 檢查完成狀態，{ matchId, byRallyId: Map(rally_id -> review) }
+    rallyReviews: { matchId: null, byRallyId: new Map() },
+
+    setRallyReviews: (matchId, list) => {
+      set({
+        rallyReviews: {
+          matchId,
+          byRallyId: new Map((list || []).map(review => [review.rally_id, review])),
+        },
+      })
+    },
+
+    // 回應回來時資料集可能已經換了，用呼叫前記下的 matchId 寫回，換了就不動
+    markRallyDone: async (rallyId, remainingFrames, thresholdPx) => {
+      const matchId = get().matchId
+      const review = await api.saveRallyReview(matchId, rallyId, {
+        remaining_frames: remainingFrames,
+        threshold_px: thresholdPx,
+      })
+      set(state => ({ rallyReviews: applyReview(state.rallyReviews, matchId, review) }))
+      return review
+    },
+
+    reopenRally: async rallyId => {
+      const matchId = get().matchId
+      await api.deleteRallyReview(matchId, rallyId)
+      set(state => ({ rallyReviews: removeReview(state.rallyReviews, matchId, rallyId) }))
     },
 
     removeBall2DCorrection: (cameraIndex, frame) => {
@@ -1041,6 +1072,7 @@ export const useAppStore = create(
         ball2DByCameraFrame: new Map(),
         loadedBall2DCameras: new Set(),
         ball2DCorrections: new Map(),
+        rallyReviews: { matchId: null, byRallyId: new Map() },
         smplReplayBySegmentId: new Map(),
       })
     },

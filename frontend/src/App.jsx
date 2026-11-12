@@ -6,6 +6,7 @@ import React, {
 
 import { api } from './api.js'
 import { useAppStore } from './store.js'
+import { findFirstUndoneRally } from './utils/rallyProgress.js'
 
 import TopBar from './components/TopBar.jsx'
 import Scene3D from './components/Scene3D.jsx'
@@ -246,6 +247,32 @@ export default function App() {
         setTimelineData(
           timeline,
         )
+
+        // 載入每個 rally 的完成狀態，並跳到第一個還沒完成的 rally
+        try {
+          const { reviews } = await api.listRallyReviews(matchId)
+          const state = useAppStore.getState()
+          if (state.matchId === matchId) {
+            state.setRallyReviews(matchId, reviews)
+            const rallies = timeline.rallies || []
+            const target = (
+              findFirstUndoneRally(
+                rallies,
+                useAppStore.getState().rallyReviews.byRallyId,
+              )
+              || [...rallies].sort((a, b) => a.start_frame - b.start_frame)[0]
+            )
+            if (target) {
+              const fps = match.fps || 50
+              const startSec = target.start_frame / fps
+              state.setSelectionRange(startSec, target.end_frame / fps)
+              state.setCurrentTime(startSec)
+              state.setActiveItem('rally', target.id)
+            }
+          }
+        } catch (error) {
+          console.error(error)
+        }
 
         setReplaySegments(
           (timeline.rallies || []).map(

@@ -14,6 +14,7 @@ import {
 } from '../utils/drawTimeline.js'
 import { usePanelSize } from '../utils/usePanelSize.js'
 import { useRallyNavigation } from '../utils/useRallyNavigation.js'
+import { rallyStyleKey } from '../utils/rallyProgress.js'
 
 
 // matplotlib 的 tab10，和 triangulation_3Dline.py 各視角的配色一樣
@@ -314,6 +315,7 @@ export default function TimelinePanel() {
   const setPlaying = useAppStore(s => s.setPlaying)
 
   const rallies = useAppStore(s => s.rallies) || []
+  const rallyReviews = useAppStore(s => s.rallyReviews.byRallyId)
   const hits = useAppStore(s => s.hits) || []
   const updateHit = useAppStore(s => s.updateHit)
   // X / Y / Z 與 3D 參考線都和 3D 場景畫同一份軌跡（可能是純 2D 補點、平滑過的）
@@ -648,7 +650,7 @@ export default function TimelinePanel() {
     canvasRef, dimensions, canvasHeight, lanes, tracksBottom, scrollLeft, pxPerSec,
     displayLookup, rallies, hits, currentTime, currentFrame,
     currentRally, activeItem, hoveredHit, draggingHit, fps, selection,
-    visibleTracks, consistencyByFrame, laneSource, getPlayheadX, review,
+    visibleTracks, consistencyByFrame, laneSource, getPlayheadX, review, rallyReviews,
   })
 
   // 取消時要把 id 清掉：開發模式的 StrictMode 會掛載、卸載、再掛載一次，
@@ -691,6 +693,7 @@ export default function TimelinePanel() {
     consistencySeries,
     consistencyByFrame,
     review,
+    rallyReviews,
     visibleTracks.reference,
   ])
 
@@ -947,7 +950,7 @@ export default function TimelinePanel() {
   }
 
   const rallyStatusColor = currentRally
-    ? (RALLY_STYLES[currentRally.status] || RALLY_STYLES.default)[1]
+    ? (RALLY_STYLES[rallyStyleKey(currentRally, rallyReviews)] || RALLY_STYLES.default)[1]
     : null
 
   const headerButton = 'h-7 px-2 flex items-center justify-center text-[11px] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors'

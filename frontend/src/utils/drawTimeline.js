@@ -1,5 +1,6 @@
 // 時間軸 canvas 的繪製：尺規、各軌道曲線、rally / 擊球、播放線。
 // 純繪圖，狀態全部由 TimelinePanel 傳進來
+import { rallyStyleKey } from './rallyProgress.js'
 
 
 // 左側標籤欄寬度與上方尺規高度，TimelinePanel 的滑鼠操作也用
@@ -94,7 +95,7 @@ export function drawTimeline({
   canvasRef, dimensions, canvasHeight, lanes, tracksBottom, scrollLeft, pxPerSec,
   displayLookup, rallies, hits, currentTime, currentFrame,
   currentRally, activeItem, hoveredHit, draggingHit, fps, selection,
-  visibleTracks, consistencyByFrame, laneSource, getPlayheadX, review,
+  visibleTracks, consistencyByFrame, laneSource, getPlayheadX, review, rallyReviews,
 }) {
   const canvas = canvasRef.current
   if (!canvas || dimensions.width === 0 || dimensions.height === 0) return
@@ -468,7 +469,7 @@ export function drawTimeline({
 
     if (ex < LABEL_W || sx > w) continue
 
-    const [fill, accent] = RALLY_STYLES[r.status] || RALLY_STYLES.default
+    const [fill, accent] = RALLY_STYLES[rallyStyleKey(r, rallyReviews)] || RALLY_STYLES.default
     const isActive = (activeItem?.type === 'rally' && activeItem.id === r.id) || currentRally?.id === r.id
     const barY = rallyLane.top + 4
     const barH = rallyLane.height - 8

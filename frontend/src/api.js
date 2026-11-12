@@ -375,6 +375,25 @@ export const api = {
     { method: 'DELETE' },
   ),
 
+  // 每個 rally 的 2D 檢查完成狀態
+  listRallyReviews: matchId => request(
+    `/matches/${matchId}/rally-reviews`,
+  ),
+
+  saveRallyReview: (matchId, rallyId, payload) => request(
+    `/matches/${matchId}/rallies/${rallyId}/review`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  ),
+
+  deleteRallyReview: (matchId, rallyId) => request(
+    `/matches/${matchId}/rallies/${rallyId}/review`,
+    { method: 'DELETE' },
+  ),
+
   repairTraj2D: (
     matchId,
     payload,

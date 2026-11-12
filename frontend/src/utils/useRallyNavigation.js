@@ -78,5 +78,10 @@ export function useRallyNavigation(fps, onNavigate) {
     goToRallyByIndex(targetIdx === -1 ? sorted.length - 1 : targetIdx)
   }
 
-  return { goPrevRally, goNextRally }
+  const goToRally = (rallyId) => {
+    const idx = sortedRallies().findIndex(rally => rally.id === rallyId)
+    if (idx !== -1) goToRallyByIndex(idx)
+  }
+
+  return { goPrevRally, goNextRally, goToRally }
 }
