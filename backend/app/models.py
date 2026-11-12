@@ -159,6 +159,20 @@ Index(
 )
 
 
+class RallyReview(Base):
+    """某個 rally 的 2D 檢查已標記完成。
+
+    每個 rally 最多一筆，刪掉就回到未完成。remaining_frames 與 threshold_px
+    是標記當下的待修格數與門檻，只作紀錄，不影響 Rally.status。
+    """
+    __tablename__ = "rally_2d_reviews"
+    rally_id: Mapped[int] = mapped_column(ForeignKey("rallies.id", ondelete="CASCADE"), primary_key=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id", ondelete="CASCADE"), index=True)
+    remaining_frames: Mapped[int] = mapped_column(Integer)
+    threshold_px: Mapped[float] = mapped_column(Float)
+    completed_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class TrajectoryRepairHistory(Base):
     __tablename__ = "trajectory_repair_history"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

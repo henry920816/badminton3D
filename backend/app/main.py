@@ -7,6 +7,7 @@ from .db import engine
 from .dataset_upload import router as dataset_upload_router
 from .auto_repair import router as auto_repair_router
 from .ball2d_corrections import router as ball2d_corrections_router
+from .rally_reviews import router as rally_reviews_router
 from .models import Base
 # 各 router 依原本的路由順序 include（FastAPI 依註冊順序比對路徑）
 from .routers import (
@@ -34,6 +35,10 @@ app.include_router(
 
 app.include_router(
     ball2d_corrections_router
+)
+
+app.include_router(
+    rally_reviews_router
 )
 
 app.include_router(
