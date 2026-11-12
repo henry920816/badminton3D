@@ -18,7 +18,7 @@ from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
 from .db import get_db
-from .models import Anomaly, BallPosition2D, BallTraj, Hit, Match, MatchPlayer, Rally
+from .models import Anomaly, BallPosition2D, BallTraj, Hit, Match, MatchPlayer, Rally, RallyReview
 from .players import (
     apply_match_gender,
     build_match_roster,
@@ -3610,6 +3610,14 @@ def list_datasets(
                     )
                     .count()
                 ),
+                "review_done_count": (
+                    db.query(RallyReview)
+                    .filter(
+                        RallyReview.match_id
+                        == match.id
+                    )
+                    .count()
+                ),
                 "hit_count": (
                     db.query(Hit)
                     .filter(
@@ -3735,6 +3743,14 @@ def delete_dataset(
             )
             .count()
         ),
+        "rally_reviews": (
+            db.query(RallyReview)
+            .filter(
+                RallyReview.match_id
+                == match_id
+            )
+            .count()
+        ),
     }
 
     try:
@@ -3770,6 +3786,13 @@ def delete_dataset(
         # 只清掉這場比賽的出賽名單。
         db.query(MatchPlayer).filter(
             MatchPlayer.match_id
+            == match_id
+        ).delete(
+            synchronize_session=False
+        )
+
+        db.query(RallyReview).filter(
+            RallyReview.match_id
             == match_id
         ).delete(
             synchronize_session=False

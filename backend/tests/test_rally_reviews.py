@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -6,7 +7,8 @@ from sqlalchemy import BigInteger, create_engine
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 
-from app.models import Base, Match, Rally
+from app.dataset_upload import delete_dataset, list_datasets
+from app.models import Base, Match, Rally, RallyReview
 from app.rally_reviews import (
     RallyReviewPayload,
     delete_rally_review,
@@ -94,3 +96,71 @@ class RallyReviewApiTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DatasetReviewCountTest(unittest.TestCase):
+    def setUp(self):
+        engine = create_engine("sqlite+pysqlite:///:memory:")
+        Base.metadata.create_all(engine)
+        self.db = sessionmaker(bind=engine)()
+
+        match_a = Match(title="a", fps=50.0, duration_frame=1000, cameras=[])
+        match_b = Match(title="b", fps=50.0, duration_frame=1000, cameras=[])
+        self.db.add_all([match_a, match_b])
+        self.db.flush()
+        self.match_a = match_a.id
+        self.match_b = match_b.id
+
+        rallies_a = [
+            Rally(match_id=self.match_a, rally_index=i, start_frame=i * 100, end_frame=i * 100 + 50)
+            for i in (1, 2, 3)
+        ]
+        rally_b = Rally(match_id=self.match_b, rally_index=1, start_frame=100, end_frame=200)
+        self.db.add_all(rallies_a + [rally_b])
+        self.db.flush()
+        self.db.add_all([
+            RallyReview(rally_id=rallies_a[0].id, match_id=self.match_a, remaining_frames=0, threshold_px=12.0),
+            RallyReview(rally_id=rallies_a[1].id, match_id=self.match_a, remaining_frames=3, threshold_px=12.0),
+            RallyReview(rally_id=rally_b.id, match_id=self.match_b, remaining_frames=0, threshold_px=12.0),
+        ])
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_list_datasets_reports_review_done_count(self):
+        empty_catalog = {
+            "reconstruction": {},
+            "players": [],
+            "discipline": None,
+            "games": [],
+        }
+        with patch("app.dataset_upload.dataset_catalog_entry", return_value=empty_catalog):
+            datasets = list_datasets(db=self.db)["datasets"]
+
+        by_id = {item["match_id"]: item for item in datasets}
+        self.assertEqual(by_id[self.match_a]["rally_count"], 3)
+        self.assertEqual(by_id[self.match_a]["review_done_count"], 2)
+        self.assertEqual(by_id[self.match_b]["review_done_count"], 1)
+
+    def test_list_datasets_zero_when_none_done(self):
+        self.db.query(RallyReview).filter(RallyReview.match_id == self.match_b).delete()
+        self.db.commit()
+        empty_catalog = {
+            "reconstruction": {},
+            "players": [],
+            "discipline": None,
+            "games": [],
+        }
+        with patch("app.dataset_upload.dataset_catalog_entry", return_value=empty_catalog):
+            datasets = list_datasets(db=self.db)["datasets"]
+
+        by_id = {item["match_id"]: item for item in datasets}
+        self.assertEqual(by_id[self.match_b]["review_done_count"], 0)
+
+    def test_delete_dataset_removes_reviews(self):
+        with patch("app.dataset_upload.remove_match_assets", return_value=False):
+            delete_dataset(self.match_a, db=self.db)
+
+        rows = self.db.query(RallyReview).all()
+        self.assertEqual([row.match_id for row in rows], [self.match_b])
