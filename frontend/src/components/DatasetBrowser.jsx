@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 
 import { api } from '../api.js'
 import { useAppStore } from '../store.js'
+import { compareByProgress } from '../utils/rallyProgress.js'
 
 const NO_GROUP_KEY = '__none__'
 
@@ -15,6 +16,7 @@ const SORT_OPTIONS = [
   { key: 'created_desc', label: '建立時間（新→舊）' },
   { key: 'created_asc', label: '建立時間（舊→新）' },
   { key: 'title_asc', label: '標題（A→Z）' },
+  { key: 'progress', label: '進度（未完成優先）' },
 ]
 
 // Disciplines the backend derives from the SMPL gender plus how many names sit
@@ -156,6 +158,8 @@ function sortDatasets(datasets, sortKey) {
     list.sort((a, b) => createdOf(a) - createdOf(b) || a.match_id - b.match_id)
   } else if (sortKey === 'title_asc') {
     list.sort((a, b) => collator.compare(datasetTitle(a), datasetTitle(b)))
+  } else if (sortKey === 'progress') {
+    list.sort(compareByProgress)
   } else {
     list.sort((a, b) => createdOf(b) - createdOf(a) || b.match_id - a.match_id)
   }
@@ -975,13 +979,36 @@ export default function DatasetBrowser({ open, onClose }) {
                           text-zinc-400
                           grid
                           grid-cols-2
-                          md:grid-cols-5
+                          md:grid-cols-6
                           gap-1.5
                         "
                       >
                         <span>
                           Rally：
                           {formatNumber(dataset.rally_count)}
+                        </span>
+
+                        <span>
+                          2D 標註：
+                          {!dataset.rally_count ? (
+                            '—'
+                          ) : dataset.review_done_count >= dataset.rally_count ? (
+                            <span className="text-emerald-400">✓ 已完成</span>
+                          ) : (
+                            <>
+                              {formatNumber(dataset.review_done_count || 0)}
+                              {' / '}
+                              {formatNumber(dataset.rally_count)}
+                              <span className="block h-1 mt-1 rounded bg-zinc-700 overflow-hidden">
+                                <span
+                                  className="block h-full bg-emerald-500"
+                                  style={{
+                                    width: `${Math.round(((dataset.review_done_count || 0) / dataset.rally_count) * 100)}%`,
+                                  }}
+                                />
+                              </span>
+                            </>
+                          )}
                         </span>
 
                         <span>

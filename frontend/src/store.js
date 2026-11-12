@@ -11,6 +11,7 @@ import { applyReview, removeReview } from './utils/rallyProgress.js'
 
 
 const BALL_2D_SOURCE_KEY = 'badminton3d.ball2DSource'
+const LAST_MATCH_ID_KEY = 'badminton3d.lastMatchId'
 
 
 // 預設讀修正後的資料：沒有任何修正時和原始資料完全一樣
@@ -28,6 +29,28 @@ function loadBall2DSource() {
 function saveBall2DSource(value) {
   try {
     window.localStorage.setItem(BALL_2D_SOURCE_KEY, value)
+  } catch {
+    // 存不了就只在這次開啟有效
+  }
+}
+
+
+// 重新整理後回到上次開的資料集；讀到的不是整數就當作沒存過
+function loadLastMatchId() {
+  try {
+    const raw = window.localStorage.getItem(LAST_MATCH_ID_KEY)
+    if (raw !== null && /^\d+$/.test(raw)) return Number(raw)
+  } catch {
+    // 無痕視窗或封鎖儲存時當作沒存過
+  }
+  return null
+}
+
+
+function saveLastMatchId(id) {
+  try {
+    if (id === null || id === undefined) window.localStorage.removeItem(LAST_MATCH_ID_KEY)
+    else window.localStorage.setItem(LAST_MATCH_ID_KEY, String(id))
   } catch {
     // 存不了就只在這次開啟有效
   }
@@ -149,7 +172,7 @@ export const useAppStore = create(
     set,
     get,
   ) => ({
-    matchId: null,
+    matchId: loadLastMatchId(),
 
     // 顯示用的資料集名稱，跟著 setMatchMeta 一起更新
     matchTitle: '',
@@ -335,6 +358,7 @@ export const useAppStore = create(
     previewRange: null,
 
     setMatchId: id => {
+      saveLastMatchId(id)
       set({
         matchId: id,
       })
