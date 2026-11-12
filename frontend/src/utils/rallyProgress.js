@@ -52,7 +52,7 @@ export function removeReview(state, matchId, rallyId) {
 }
 
 
-const progressRatio = (d) => (d.rally_count > 0 ? d.review_done_count / d.rally_count : 1)
+const progressRatio = (d) => (d.rally_count > 0 ? (d.review_done_count || 0) / d.rally_count : 1)
 const createdTime = (d) => (d.created_at ? Date.parse(d.created_at) : -Infinity)
 
 

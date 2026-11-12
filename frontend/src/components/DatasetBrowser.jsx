@@ -989,7 +989,7 @@ export default function DatasetBrowser({ open, onClose }) {
                         </span>
 
                         <span>
-                          2D 標註：
+                          2D 標註進度：
                           {!dataset.rally_count ? (
                             '—'
                           ) : dataset.review_done_count >= dataset.rally_count ? (

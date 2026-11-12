@@ -123,3 +123,11 @@ test('rallyStyleKey：有完成紀錄回 verified，否則回 status', () => {
   assert.equal(rallyStyleKey(rallies[0], reviewMap(1)), 'verified')
   assert.equal(rallyStyleKey(rally(2, 100, 'flagged'), reviewMap(1)), 'flagged')
 })
+
+test('compareByProgress：缺少 review_done_count 視為 0 個完成，結果是有限數字', () => {
+  const missing = { rally_count: 4, created_at: '2026-01-01T00:00:00Z' }
+  const half = { rally_count: 4, review_done_count: 2, created_at: '2026-01-02T00:00:00Z' }
+  const result = compareByProgress(missing, half)
+  assert.ok(Number.isFinite(result))
+  assert.ok(result < 0)
+})
