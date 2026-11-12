@@ -316,8 +316,7 @@ export default function TimelinePanel() {
   const rallies = useAppStore(s => s.rallies) || []
   const hits = useAppStore(s => s.hits) || []
   const updateHit = useAppStore(s => s.updateHit)
-  const trajMap = useAppStore(s => s.trajByFrame)
-  // 3D 參考線和 3D 場景畫同一份軌跡（可能是純 2D 補點、平滑過的）
+  // X / Y / Z 與 3D 參考線都和 3D 場景畫同一份軌跡（可能是純 2D 補點、平滑過的）
   const displayLookup = useDisplayTrajectoryLookup()
 
   const activeItem = useAppStore(s => s.activeItem)
@@ -647,7 +646,7 @@ export default function TimelinePanel() {
 
   drawTimelineRef.current = () => drawTimeline({
     canvasRef, dimensions, canvasHeight, lanes, tracksBottom, scrollLeft, pxPerSec,
-    trajMap, displayLookup, rallies, hits, currentTime, currentFrame,
+    displayLookup, rallies, hits, currentTime, currentFrame,
     currentRally, activeItem, hoveredHit, draggingHit, fps, selection,
     visibleTracks, consistencyByFrame, laneSource, getPlayheadX, review,
   })
@@ -675,7 +674,6 @@ export default function TimelinePanel() {
     tracksBottom,
     scrollLeft,
     pxPerSec,
-    trajMap,
     displayLookup,
     rallies,
     hits,

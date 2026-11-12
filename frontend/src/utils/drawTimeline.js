@@ -92,7 +92,7 @@ function formatClock(t) {
 
 export function drawTimeline({
   canvasRef, dimensions, canvasHeight, lanes, tracksBottom, scrollLeft, pxPerSec,
-  trajMap, displayLookup, rallies, hits, currentTime, currentFrame,
+  displayLookup, rallies, hits, currentTime, currentFrame,
   currentRally, activeItem, hoveredHit, draggingHit, fps, selection,
   visibleTracks, consistencyByFrame, laneSource, getPlayheadX, review,
 }) {
@@ -128,11 +128,12 @@ export function drawTimeline({
   const hitsLane = laneById.hits
   const plotRanges = {}
 
+  // X / Y / Z 和 3D 參考線都畫 3D 場景顯示的那一份軌跡（ball_traj 或純 2D）
   const pts = []
   const step = Math.max(1, Math.floor((eF - sF) / 1000))
 
   for (let f = sF; f <= eF; f += step) {
-    const p = trajMap.get(f)
+    const p = displayLookup.get(f)
     if (p) pts.push(p)
   }
 
@@ -631,7 +632,7 @@ export function drawTimeline({
   ctx.textBaseline = 'middle'
   ctx.fillText(formatClock(currentTime), 12, RULER_H / 2)
 
-  const currentPoint = trajMap.get(currentFrame)
+  const currentPoint = displayLookup.get(currentFrame)
 
   for (const lane of lanes) {
     ctx.fillStyle = '#1c1c21'
