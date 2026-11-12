@@ -75,7 +75,7 @@ export default function RallyReviewBar({ currentRally, fps, onNavigate }) {
   const handleReopen = () => run(() => reopenRally(currentRally.id))
 
   return (
-    <div className="hidden lg:flex items-center gap-2 h-7 px-2 rounded-md border border-zinc-800 bg-zinc-900 text-[11px] text-zinc-300 min-w-0 overflow-hidden whitespace-nowrap">
+    <div className="min-h-8 shrink-0 pl-3 pr-3 py-1 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-zinc-800 bg-zinc-950 text-[11px] text-zinc-300 min-w-0 z-20">
       <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: dotColor }} />
       <span className="shrink-0">
         {review ? '✓ ' : ''}R{currentRally.rally_index}
@@ -124,7 +124,7 @@ export default function RallyReviewBar({ currentRally, fps, onNavigate }) {
       )}
 
       <span className="text-zinc-500 font-mono shrink-0">進度 {done}/{total}</span>
-      {error && <span className="text-red-400 truncate">{error}</span>}
+      {error && <span className="text-red-400">{error}</span>}
     </div>
   )
 }

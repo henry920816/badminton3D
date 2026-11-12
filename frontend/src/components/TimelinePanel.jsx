@@ -976,7 +976,6 @@ export default function TimelinePanel() {
             ))}
           </div>
 
-          <RallyReviewBar currentRally={currentRally} fps={fps} onNavigate={ensureTimeVisible} />
 
           {draggingHit?.currentFrame !== undefined && (
             <div className="text-[11px] text-amber-300 font-semibold px-2 h-7 flex items-center bg-amber-500/10 border border-amber-500/30 rounded-md shrink-0">
@@ -1075,6 +1074,7 @@ export default function TimelinePanel() {
           </div>
         </div>
       </div>
+      {currentRally && <RallyReviewBar currentRally={currentRally} fps={fps} onNavigate={ensureTimeVisible} />}
 
       <div className="flex-1 min-h-0 min-w-0 relative overflow-y-auto overflow-x-hidden" ref={containerRef}>
         <canvas
