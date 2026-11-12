@@ -118,6 +118,47 @@ test('長空檔：兩端之間補的是含空氣阻力的羽球軌跡，不是�
 })
 
 
+test('擊球發生在兩格之間：擊球前那格用來球推過去，不用擊球後的往回推（不會凸起）', () => {
+  // 第 20 格之後 0.3 格被打回來
+  const incoming = fly({ x: -1.4, y: -2.2, z: 5.0 }, { x: 0, y: 3, z: 5 }, 0, 21)
+  const p20 = incoming.get(20)
+  const p21 = incoming.get(21)
+  const hitPosition = { x: p20.x + (p21.x - p20.x) * 0.3, y: p20.y + (p21.y - p20.y) * 0.3, z: p20.z + (p21.z - p20.z) * 0.3 }
+  const outgoing = fly(hitPosition, { x: 0, y: -6, z: -60 }, 0, 30)
+  const truth = new Map([...incoming].filter(([frame]) => frame <= 20))
+  for (let frame = 21; frame <= 45; frame += 1) {
+    const t = frame - 20.3
+    const a = outgoing.get(Math.floor(t))
+    const b = outgoing.get(Math.floor(t) + 1)
+    const w = t - Math.floor(t)
+    truth.set(frame, { x: a.x + (b.x - a.x) * w, y: a.y + (b.y - a.y) * w, z: a.z + (b.z - a.z) * w })
+  }
+
+  // 第 18~22 格沒拍到
+  const observations = [...truth]
+    .filter(([frame]) => frame < 18 || frame > 22)
+    .map(([frame, p]) => ({ frame, ...p, source: 'pairwise' }))
+
+  const result = simulateMissingFrames({
+    points: observations,
+    observations,
+    contacts: [{ frame: 20.5 }],
+    fps: FPS,
+    rangeStart: 0,
+    rangeEnd: 45,
+  })
+
+  const byFrame = new Map(result.map(point => [point.frame, point]))
+
+  for (const frame of [19, 20]) {
+    const p = byFrame.get(frame)
+    const t = truth.get(frame)
+    const error = Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z)
+    assert.ok(error < 0.15, `第 ${frame} 格（擊球前）離真的位置 ${error.toFixed(2)} m`)
+  }
+})
+
+
 test('擊球時間估晚一格：在兩段飛行真正相接的那格交接，擊球前的球不被拉向球網', () => {
   // 球往後場慢慢飛（+z），第 20 格被打回來（−z、很快）
   const incoming = fly({ x: -1.4, y: -2.2, z: 5.0 }, { x: 0, y: 3, z: 5 }, 0, 20)

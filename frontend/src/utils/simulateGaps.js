@@ -71,6 +71,23 @@ const MAX_BRIDGE_MISMATCH = 1.5
 // 有偵測到的擊球時，交接格在擊球時間前後這麼多格內找兩條軌跡最靠近的
 const SWITCH_SEARCH_FRAMES = 2
 
+// 找兩條軌跡相接的時間時，每隔這麼多格找一次
+const MEETING_STEP = 0.1
+
+
+// 物理擬合的軌跡在非整數格 t 的位置：前後兩格之間線性內插
+function extrapolateToTime(fit, t) {
+  const frame = Math.floor(t)
+  const p0 = fit.extrapolateTo(frame)
+  if (t === frame || !p0) return p0
+
+  const p1 = fit.extrapolateTo(frame + 1)
+  if (!p1) return null
+
+  const w = t - frame
+  return { x: p0.x + (p1.x - p0.x) * w, y: p0.y + (p1.y - p0.y) * w, z: p0.z + (p1.z - p0.z) * w }
+}
+
 // 拿在手上的點：彼此離第一個點不超過這麼遠（公尺），離地不超過這麼高
 const HELD_MAX_SPREAD = 0.3
 const HELD_MAX_HEIGHT = 1.5
@@ -223,35 +240,32 @@ export function simulateMissingFrames({ points, observations, contacts, fps, ran
     // 直接在 ceil(擊球時間) 交接的話兩條軌跡可能還差一公尺多，平均分給
     // 兩邊之後擊球前的球會被拉向球網、擊球處變成一格大跳（match 69 第 1 個
     // rally：擊球估在 434，兩條軌跡在 433 只差 0.23 m、434 差 1.26 m）。
-    // 漏抓的擊球不知道在哪，整個空檔找
+    // 漏抓的擊球不知道在哪，整個空檔找。
+    //
+    // 相接的時間找到 MEETING_STEP 格（擊球多半落在兩格之間），擊球後的第一
+    // 格才開始用擊球後的軌跡。只比整數格的話，最近的那格可能還在擊球前，用
+    // 擊球後的軌跡往回推會推過擊球點、凸出一塊
     const contact = breakFrames.find(frame => frame > before.endFrame && frame <= after.startFrame)
-    const searchStart = contact != null ? Math.max(gapStart, Math.ceil(contact) - SWITCH_SEARCH_FRAMES) : gapStart
-    const searchEnd = contact != null ? Math.min(gapEnd + 1, Math.ceil(contact) + SWITCH_SEARCH_FRAMES) : gapEnd + 1
-    let switchFrame
-    let closest = Infinity
+    const searchStart = contact != null ? Math.max(before.endFrame, contact - SWITCH_SEARCH_FRAMES) : before.endFrame
+    const searchEnd = contact != null ? Math.min(after.startFrame, contact + SWITCH_SEARCH_FRAMES) : after.startFrame
+    let meeting = null
 
-    for (let frame = searchStart; frame <= searchEnd; frame += 1) {
-      const a = before.extrapolateTo(frame)
-      const b = after.extrapolateTo(frame)
+    for (let t = searchStart; t <= searchEnd + 1e-9; t += MEETING_STEP) {
+      const a = extrapolateToTime(before, t)
+      const b = extrapolateToTime(after, t)
       if (!a || !b) continue
       const d = distance(a, b)
-      if (d < closest) {
-        closest = d
-        switchFrame = frame
-      }
+      if (!meeting || d < meeting.distance) meeting = { t, distance: d, a, b }
     }
 
-    if (switchFrame == null) continue
+    if (!meeting) continue
 
-    const a = before.extrapolateTo(switchFrame)
-    const b = after.extrapolateTo(switchFrame)
-    if (!a || !b) continue
-
-    const mismatch = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }
+    const switchFrame = Math.min(gapEnd + 1, Math.max(gapStart, Math.ceil(meeting.t - 1e-9)))
+    const mismatch = { x: meeting.b.x - meeting.a.x, y: meeting.b.y - meeting.a.y, z: meeting.b.z - meeting.a.z }
     if (Math.hypot(mismatch.x, mismatch.y, mismatch.z) > MAX_BRIDGE_MISMATCH) continue
 
-    // 差距平均分給兩邊：前段往後推的格子加上 +一半（越接近交接越多），
-    // 後段往回推的格子減掉一半
+    // 相接處的差距平均分給兩邊：前段往後推的格子加上 +一半（越接近相接
+    // 的時間越多），後段往回推的格子減掉一半，兩邊剛好在相接的時間碰在一起
     const filled = []
     let valid = true
 
@@ -261,8 +275,8 @@ export function simulateMissingFrames({ points, observations, contacts, fps, ran
       if (!raw || !insideWorld(raw)) { valid = false; break }
 
       const weight = useBefore
-        ? (frame - before.endFrame) / (switchFrame - before.endFrame)
-        : (after.startFrame - frame) / (after.startFrame - switchFrame)
+        ? Math.min(1, (frame - before.endFrame) / Math.max(1e-9, meeting.t - before.endFrame))
+        : Math.min(1, (after.startFrame - frame) / Math.max(1e-9, after.startFrame - meeting.t))
       const sign = useBefore ? 0.5 : -0.5
 
       filled.push([frame, {
