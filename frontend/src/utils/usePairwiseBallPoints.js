@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { useAppStore } from '../store.js'
+import { RECONSTRUCTION_CAMERA_MAX_DISTANCE } from './rallyTrace.js'
 
 
 function createCache(fetcher) {
@@ -15,26 +16,8 @@ function createCache(fetcher) {
 
 
 // 一個 rally 要算 0.4~3.6 秒，來回切換 rally 時不要重算
-/**
- * 只在球夠近時才拿來重建 3D 的相機：{ 相機編號: 公尺 }。
- *
- * cam 3、4 在底線後順著球場長邊看。match 1 前 30 個 rally 實測，用不含
- * 3、4 的重建點（3 台以上）當真值，標註視線到真值的距離中位數：
- *   cam 3：4 公尺內 10~11、5~7 公尺 7~8、7 公尺以外 13~21 公分
- *   cam 4：4~5 公尺 5（樣本少）、5~7 公尺 11、7 公尺以外 19~42 公分
- *   側邊相機（例如 cam 1、6）：1.3~2.4 公分，不隨距離變
- * 即使在最近的範圍，3、4 也比側邊差好幾倍，所以只取它們誤差最小的範圍。
- *
- * 和完全不用 3、4 比（前 8 個 rally，每次留一台側邊相機不參與重建，看
- * 重建點在那台的重投影）：2 組以上的重建格數 6306 → 6960（+10%），同一批
- * 格子的誤差 11.1 → 11.2 px 不變；上限放寬到兩台都 7 公尺時格數 7244、
- * 誤差也一樣，但 cam 4 自己在 5 公尺外的誤差加倍，不放寬；完全不設限
- * 時格數 8064，但誤差變 12.3 px（p90 38 → 40）。
- *
- * 兩兩重建（含只有 2 台的格子）和只有 1 台的格子都套用；時間軸的各視角
- * 距離 / 速度仍然畫全部相機，方便比對。
- */
-export const RECONSTRUCTION_CAMERA_MAX_DISTANCE = { 3: 7, 4: 5 }
+// 定義與實測見 rallyTrace.js（那裡不能 import 這個檔案的 React 與 store）
+export { RECONSTRUCTION_CAMERA_MAX_DISTANCE }
 
 /**
  * 兩兩重建時「同意」的像素門檻：配對的重建點投影回某台相機，和那台的
@@ -56,16 +39,19 @@ export const RECONSTRUCTION_CAMERA_MAX_DISTANCE = { 3: 7, 4: 5 }
  */
 export const RECONSTRUCTION_AGREEMENT_PX = 20
 
-const consensusCache = createCache(
-  (matchId, startFrame, endFrame, source) => api.getPairwiseBallPoints(
+// 回傳值就是 usePairwiseBallPoints 的 points
+export async function fetchPairwiseBallPoints(matchId, startFrame, endFrame, source) {
+  return api.getPairwiseBallPoints(
     matchId,
     startFrame,
     endFrame,
     source,
     RECONSTRUCTION_CAMERA_MAX_DISTANCE,
     RECONSTRUCTION_AGREEMENT_PX,
-  ),
-)
+  )
+}
+
+const consensusCache = createCache(fetchPairwiseBallPoints)
 const viewCache = createCache(api.getPairwiseViewPoints)
 const visibleCache = createCache(api.getBall2DVisibleRows)
 
@@ -74,7 +60,7 @@ const visibleCache = createCache(api.getBall2DVisibleRows)
 // visibility 為 0 是標成看不見（三角化不能用，但 2D 修正要知道那台是
 // 「標成看不見」而不是「沒有標註」），2D 修正的引導線和時間軸的標註
 // 一致用。單格重算時 start = end = 那一格
-async function fetchRangeLabels(matchId, startFrame, endFrame, source) {
+export async function fetchRangeLabels(matchId, startFrame, endFrame, source) {
   const cameras = (useAppStore.getState().cameras || [])
     .filter(camera => camera?.has_ball_2d && camera?.projection)
 
