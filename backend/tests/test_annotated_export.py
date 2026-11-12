@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import BigInteger, create_engine
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
@@ -183,6 +184,32 @@ class AnnotatedExportTest(unittest.TestCase):
                 with self.assertRaises(HTTPException) as caught:
                     self.export(rallies)
                 self.assertEqual(caught.exception.status_code, 422)
+
+    def test_duplicate_score_writes_3d_once(self):
+        self.db.add(Rally(
+            match_id=self.match_id, rally_index=4, start_frame=400, end_frame=402,
+            score_label="1_01_00".upper(),
+        ))
+        self.db.commit()
+
+        zipped, _ = self.export()
+        names = [name.lower() for name in zipped.namelist()]
+
+        self.assertEqual(names.count("ball/1_01_00.npy"), 1)
+        self.assertEqual(names.count("ball-mask/1_01_00.npy"), 1)
+        rows = self.info_rows(zipped)
+        self.assertEqual(rows["1"]["Note"], "")
+        self.assertEqual(rows["4"]["Note"], "Score 重複，無法產生 3D 檔，只匯出 2D")
+
+    def test_payload_rejects_nan_and_negative_match_number(self):
+        with self.assertRaises(ValidationError):
+            AnnotatedExportPayload(
+                match_number=17,
+                settings=SETTINGS,
+                rallies=[{"rally_id": self.r1.id, "points": [[100, float("nan"), 2, 3]]}],
+            )
+        with self.assertRaises(ValidationError):
+            AnnotatedExportPayload(match_number=-1, settings=SETTINGS, rallies=[])
 
     def test_round_trip_through_import(self):
         points = [[100, 1.5, 2.5, 3.5], [102, 4.0, 5.0, 6.0], [104, 7.0, 8.0, 9.0]]

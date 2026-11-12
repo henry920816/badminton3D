@@ -37,6 +37,7 @@ INFO_HEADER = [
 ]
 
 NO_SCORE_NOTE = "沒有 Score，無法產生 3D 檔，只匯出 2D"
+DUPLICATE_SCORE_NOTE = "Score 重複，無法產生 3D 檔，只匯出 2D"
 
 
 class ExportSettings(BaseModel):
@@ -126,6 +127,7 @@ def export_annotated(
     settings = payload.settings
     exported_at = datetime.now(timezone.utc).isoformat()
     info_rows = []
+    seen_scores: set[str] = set()
 
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zipped:
@@ -137,7 +139,11 @@ def export_annotated(
             points = points_by_rally.get(rally.id, [])
             note = ""
 
-            if rally.score_label:
+            label_key = (rally.score_label or "").lower()
+            if label_key in seen_scores:
+                note = DUPLICATE_SCORE_NOTE
+            elif rally.score_label:
+                seen_scores.add(label_key)
                 length = rally.end_frame - rally.start_frame + 1
                 ball = np.zeros((length, 3), dtype=np.float64)
                 mask = np.zeros(length, dtype=np.int64)
