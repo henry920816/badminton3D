@@ -1169,11 +1169,38 @@ function BallProvenanceBar() {
 }
 
 
+// 說明列要不要只顯示結果那一行（各相機配對說明的「結果：…」，沒有的話用
+// 第一行：這格的位置是怎麼決定的），記在這個瀏覽器
+const PROVENANCE_COMPACT_KEY = 'badminton3d.ballProvenance.compact'
+
+function readProvenanceCompact() {
+  try {
+    return window.localStorage.getItem(PROVENANCE_COMPACT_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+
 function BallProvenanceContent() {
   const currentFrame = useAppStore(s => s.currentFrame)
   const toggleBallProvenance = useAppStore(s => s.toggleBallProvenance)
   const { provenance, startFrame, endFrame } = useRallyBallData()
+  const [compact, setCompact] = useState(readProvenanceCompact)
   const explanation = usePairwiseExplanation(currentFrame)
+  const explanationLines = explanation.status === 'ready' ? formatPairwiseExplanation(explanation.data) : []
+  const resultLine = explanationLines.find(line => line.startsWith('結果：'))
+
+  const toggleCompact = () => {
+    setCompact((value) => {
+      try {
+        window.localStorage.setItem(PROVENANCE_COMPACT_KEY, value ? '0' : '1')
+      } catch {
+        // 存不了就只在這次開啟有效
+      }
+      return !value
+    })
+  }
 
   let lines
 
@@ -1196,7 +1223,15 @@ function BallProvenanceContent() {
   }
 
   return (
-    <div className="absolute left-0 right-0 bottom-0 z-10 pointer-events-none px-3 py-1.5 pr-8 bg-zinc-950/80 border-t border-zinc-800 text-[11px] leading-5">
+    <div className="absolute left-0 right-0 bottom-0 z-10 pointer-events-none px-3 py-1.5 pr-14 bg-zinc-950/80 border-t border-zinc-800 text-[11px] leading-5">
+      <button
+        type="button"
+        onClick={toggleCompact}
+        className="pointer-events-auto absolute top-1 right-8 w-5 h-5 leading-5 text-center rounded text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800"
+        title={compact ? '展開：位置怎麼來的、之後的調整與各相機的配對過程' : '只顯示結果那一行'}
+      >
+        {compact ? '▴' : '▾'}
+      </button>
       <button
         type="button"
         onClick={toggleBallProvenance}
@@ -1205,17 +1240,28 @@ function BallProvenanceContent() {
       >
         ×
       </button>
-      <div className="text-zinc-200">
-        <span className="font-mono text-zinc-500 mr-2">F {currentFrame}</span>
-        {lines.title}
-      </div>
-      {lines.notes && <div className="text-zinc-400">{lines.notes}</div>}
-      {lines.adjustments && <div className="text-zinc-500">{lines.adjustments}</div>}
-      {explanation.status === 'ready' && formatPairwiseExplanation(explanation.data).map(line => (
-        <div key={line} className="text-sky-300/80">{line}</div>
-      ))}
-      {explanation.status === 'playing' && (
-        <div className="text-zinc-600">停下來時列出各相機的配對結果</div>
+      {compact ? (
+        <div className="truncate text-zinc-200" title={resultLine || lines.title}>
+          <span className="font-mono text-zinc-500 mr-2">F {currentFrame}</span>
+          {resultLine
+            ? <span className="text-sky-300/90">{resultLine}</span>
+            : lines.title}
+        </div>
+      ) : (
+        <>
+          <div className="text-zinc-200">
+            <span className="font-mono text-zinc-500 mr-2">F {currentFrame}</span>
+            {lines.title}
+          </div>
+          {lines.notes && <div className="text-zinc-400">{lines.notes}</div>}
+          {lines.adjustments && <div className="text-zinc-500">{lines.adjustments}</div>}
+          {explanationLines.map(line => (
+            <div key={line} className="text-sky-300/80">{line}</div>
+          ))}
+          {explanation.status === 'playing' && (
+            <div className="text-zinc-600">停下來時列出各相機的配對結果</div>
+          )}
+        </>
       )}
     </div>
   )
