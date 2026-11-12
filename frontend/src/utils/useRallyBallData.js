@@ -195,7 +195,7 @@ const PURE_FILL_GAP = 10
 const PURE_EXTRAPOLATE_FRAMES = 5
 
 
-function buildPure2DTrace({
+export function buildPure2DTrace({
   observations,
   singleViewObservations,
   flightPath,
