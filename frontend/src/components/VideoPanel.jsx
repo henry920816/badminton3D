@@ -9,6 +9,8 @@ import { computeEpipolarGuide } from '../utils/epipolarGuide.js';
 import { useCorrection2DReferences } from '../utils/useCorrection2DReferences.js';
 import Ball2DCorrectionPanel from './Ball2DCorrectionPanel.jsx';
 import Magnifier from './Magnifier.jsx';
+import FullCourtStitchView from './FullCourtStitchView.jsx';
+import { FULL_COURT_PAIRS } from '../utils/fullCourtStitch.js';
 
 // 後端 get_traj2d 的 end 預設值，代表「這台相機全部」
 const ALL_FRAMES = 999999999;
@@ -361,6 +363,22 @@ export default function VideoPanel() {
     }
     return localVideoSrcMap[activeCamera.id] || resolveVideoUrl(activeCamera.video_url || activeCamera.url);
   }, [activeCamera, localVideoSrcMap]);
+
+  // 全場組合畫面（見 FullCourtStitchView）：null 是一般的單一相機；選了組合時，
+  // 組合的第一台當播放時鐘（就是畫面上原本那支 <video>，藏起來只拿來取樣）
+  const [fullCourtPairId, setFullCourtPairId] = useState(null);
+  const fullCourtViews = useMemo(() => {
+    const pair = FULL_COURT_PAIRS.find(item => item.id === fullCourtPairId);
+    if (!pair) return null;
+    return pair.cameras.map(index => {
+      const camera = safeCameras.find(item => Number(item.index) === index) || null;
+      return {
+        camera,
+        source: camera ? localVideoSrcMap[camera.id] || resolveVideoUrl(camera.video_url || camera.url) : null
+      };
+    });
+  }, [fullCourtPairId, safeCameras, localVideoSrcMap]);
+  const fullCourt = Boolean(fullCourtViews);
   const activeVideoIdentity = activeCamera?.id && activeSource ? `${activeCamera.id}|${activeSource}` : null;
   const correctionGuide = correctionReferences.guide;
   const epipolarGuide = useMemo(() => {
@@ -442,6 +460,7 @@ export default function VideoPanel() {
     setLastRepair2DId(null);
     setCorrection2DMode(false);
     setCorrection2DError('');
+    setFullCourtPairId(null);
   }, [matchId]);
   useEffect(() => {
     if (!repair2DMode || lastRepair2DId != null) {
@@ -547,6 +566,7 @@ export default function VideoPanel() {
     setPlaying(false);
   };
   const switchCamera = cameraId => {
+    setFullCourtPairId(null);
     setActiveCamera(cameraId);
     setSceneCameraTarget(cameraId);
     lastVideoDrivenFrameRef.current = null;
@@ -656,7 +676,8 @@ export default function VideoPanel() {
         video.cancelVideoFrameCallback(callbackId);
       }
     };
-  }, [fps, activeCamera, previewRange, setCurrentFrame, setCurrentTime, setPlaying, activeSource]);
+    // fullCourt：進出全場畫面時 <video> 會重建（crossOrigin 不同），要掛到新的元素上
+  }, [fps, activeCamera, previewRange, setCurrentFrame, setCurrentTime, setPlaying, activeSource, fullCourt]);
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video || !activeCamera || !fps) {
@@ -758,6 +779,28 @@ export default function VideoPanel() {
     setCorrection2DMode(false);
     setRepair2DMode(true);
     resetRepair2DWork(currentFrame);
+  };
+  // 全場畫面只看影片：2D 修復 / 修正要點在單一相機的畫面上，先關掉；
+  // 再按一次或點相機編號回到單一相機
+  const toggleFullCourt = pair => {
+    if (fullCourtPairId === pair.id) {
+      setFullCourtPairId(null);
+      return;
+    }
+    const clockCamera = safeCameras.find(camera => Number(camera.index) === pair.cameras[0]);
+    if (!clockCamera) return;
+    if (repair2DMode) {
+      setRepair2DMode(false);
+      resetRepair2DWork(null);
+    }
+    if (correction2DMode) {
+      setCorrection2DMode(false);
+      correctionReferences.resetReferences();
+    }
+    setActiveCamera(clockCamera.id);
+    setSceneCameraTarget(clockCamera.id);
+    lastVideoDrivenFrameRef.current = null;
+    setFullCourtPairId(pair.id);
   };
   const handleRepair2DPointerDown = event => {
     if (!repair2DMode || lastRepair2DId != null || !projectionAvailable || !Number.isInteger(Number(activeCamera?.index))) {
@@ -895,11 +938,21 @@ export default function VideoPanel() {
           const has2DAtFrame = !playing && Boolean(camerasWith2DByFrame.get(currentFrame)?.has(Number(camera.index)));
           return <button key={camera.id} type="button" onClick={() => {
             switchCamera(camera.id);
-          }} className={['px-2.5 py-1 rounded text-xs border shrink-0 transition-colors', isActive ? 'bg-sky-700 text-white' : hasVideo ? 'bg-zinc-800 text-zinc-100 hover:bg-zinc-700' : 'bg-zinc-950 text-zinc-500 hover:bg-zinc-900',
+          }} className={['px-2.5 py-1 rounded text-xs border shrink-0 transition-colors', isActive && !fullCourt ? 'bg-sky-700 text-white' : hasVideo ? 'bg-zinc-800 text-zinc-100 hover:bg-zinc-700' : 'bg-zinc-950 text-zinc-500 hover:bg-zinc-900',
           // 選中的相機平常邊框和底色同色，藍框才看得出是 2D 標註
           has2DAtFrame ? 'border-blue-400' : isActive ? 'border-sky-700' : hasVideo ? 'border-zinc-700' : 'border-zinc-800'].join(' ')} title={[camera.label, camera.description, camera.fileName, isSceneTarget ? '3D view target' : '', hasProjection ? 'has projection params' : '', has2DAtFrame ? '這格有 2D 標註' : ''].filter(Boolean).join(' / ')}>
                   {camera.index ?? camera.id.replace('cam', '')}
                 </button>;
+        })}
+
+          {/* 全場組合畫面：兩台各拍半場的相機合成一張 */}
+          <span className="mx-1 h-4 w-px shrink-0 bg-zinc-800" />
+          {FULL_COURT_PAIRS.map(pair => {
+          const available = pair.cameras.every(index => safeCameras.some(camera => Number(camera.index) === index && camera?.projection?.intrinsic && camera?.projection?.extrinsic));
+          const active = fullCourtPairId === pair.id;
+          return <button key={pair.id} type="button" disabled={!available} onClick={() => toggleFullCourt(pair)} className={['px-2.5 py-1 rounded text-xs border shrink-0 transition-colors', 'disabled:opacity-40 disabled:cursor-not-allowed', active ? 'bg-sky-700 text-white border-sky-700' : 'bg-zinc-800 text-zinc-100 border-zinc-700 hover:bg-zinc-700'].join(' ')} title={available ? `cam ${pair.cameras[0]} 和 cam ${pair.cameras[1]} 合成一張全場畫面：地板與場線無縫對齊，球員和球照 3D 位置整塊從一台取樣，接縫在球網。` + '\n只能看，2D 修復 / 修正和疊圖要切回單一相機；再按一次或點相機編號回到單一相機' : `這個資料集沒有 cam ${pair.cameras.join(' / ')}，或沒有相機參數`}>
+                {pair.label}
+              </button>;
         })}
         </div>
 
@@ -915,7 +968,7 @@ export default function VideoPanel() {
       </div>
 
       <div className="flex-1 flex items-center justify-center bg-black min-h-0 overflow-hidden relative">
-        {activeSource && <div className="absolute top-2 right-2 z-20 flex flex-col items-end gap-3">
+        {activeSource && !fullCourt && <div className="absolute top-2 right-2 z-20 flex flex-col items-end gap-3">
             {/* 顯示在影片上的圖層 */}
             <div className="flex flex-col items-end gap-1">
               <button type="button" disabled={!projectionAvailable} onClick={() => setShowProjection(value => !value)} className={overlayButtonClass(projectionAvailable, showProjection)} title={projectionAvailable ? '顯示或隱藏 3D 球點投影' : '此視角沒有 camera params'}>
@@ -970,7 +1023,7 @@ export default function VideoPanel() {
           </div>}
 
         {activeSource && <div ref={videoWrapRef} className="relative w-full h-full flex items-center justify-center overflow-hidden">
-            <video ref={videoRef} key={activeCamera?.id} src={activeSource} className="block w-full h-full object-contain" onTimeUpdate={handleTimeUpdate} onLoadedMetadata={() => {
+            <video ref={videoRef} key={`${activeCamera?.id}${fullCourt ? '|full' : ''}`} crossOrigin={fullCourt ? 'anonymous' : undefined} src={activeSource} className={['block w-full h-full object-contain', fullCourt ? 'opacity-0' : ''].join(' ')} onTimeUpdate={handleTimeUpdate} onLoadedMetadata={() => {
           const video = videoRef.current;
           if (!video || !activeCamera) {
             return;
@@ -1007,9 +1060,11 @@ export default function VideoPanel() {
           }
         }} preload="auto" playsInline onClick={repair2DMode || correction2DMode ? undefined : togglePlaying} />
 
-            <canvas ref={overlayCanvasRef} onPointerDown={correction2DMode ? handleCorrection2DPointerDown : handleRepair2DPointerDown} className={['absolute inset-0', repair2DMode && lastRepair2DId == null || correction2DMode ? 'pointer-events-auto cursor-crosshair' : 'pointer-events-none'].join(' ')} />
+            {!fullCourt && <canvas ref={overlayCanvasRef} onPointerDown={correction2DMode ? handleCorrection2DPointerDown : handleRepair2DPointerDown} className={['absolute inset-0', repair2DMode && lastRepair2DId == null || correction2DMode ? 'pointer-events-auto cursor-crosshair' : 'pointer-events-none'].join(' ')} />}
 
-            <Magnifier active={correction2DMode} videoRef={videoRef} overlayCanvasRef={overlayCanvasRef} containerRef={videoWrapRef} getContentRect={getVideoContentRect} />
+            <Magnifier active={correction2DMode && !fullCourt} videoRef={videoRef} overlayCanvasRef={overlayCanvasRef} containerRef={videoWrapRef} getContentRect={getVideoContentRect} />
+
+            {fullCourtViews && <FullCourtStitchView views={fullCourtViews} clockVideoRef={videoRef} getVideoTime={getCameraVideoTime} onClick={togglePlaying} />}
           </div>}
 
         {activeSource && repair2DMode && <div className="absolute left-3 bottom-3 z-30 w-80 max-w-[calc(100%_-_1.5rem)] rounded border border-fuchsia-700/80 bg-zinc-950/95 p-3 text-xs text-zinc-200 shadow-2xl backdrop-blur">
