@@ -58,6 +58,11 @@ export function evaluateGuideError(targetParams,references,u,v) {
   return point?{error:rms(point,[{params:targetParams,u,v},...references]),point}:{error:Infinity,point:null}
 }
 
+// 相機畫面大小；參數沒寫就當 1920×1200（同 epipolarPolylines）
+export function imageSize(params) {
+  return {width:Number(params?.imageWidth)||1920,height:Number(params?.imageHeight)||1200}
+}
+
 export function epipolarPolylines(targetParams,reference) {
   const w=Number(targetParams?.imageWidth)||1920
   const h=Number(targetParams?.imageHeight)||1200

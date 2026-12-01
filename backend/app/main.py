@@ -15,6 +15,7 @@ from .auto_repair import router as auto_repair_router
 from .review_repair_routes import router as review_repair_router
 from .edit_history import router as edit_history_router
 from .trajectory3d_api import router as trajectory3d_router
+from .trajectory3d_refit import router as trajectory3d_refit_router
 from .projection3d_align import router as projection3d_align_router
 from .ball2d_reference import attach_reference_3d
 from .ball2d_corrections import (
@@ -71,6 +72,7 @@ app.include_router(dataset_2d_files_router)
 app.include_router(dataset_export_router)
 app.include_router(edit_history_router)
 app.include_router(trajectory3d_router)
+app.include_router(trajectory3d_refit_router)
 app.include_router(projection3d_align_router)
 app.include_router(legacy_traj_router)
 app.include_router(editing_router)
