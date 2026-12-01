@@ -282,52 +282,6 @@ def _format_coordinate(value: float) -> str:
     return f"{value:.6g}"
 
 
-def write_corrected_ball_2d(
-    zipped: zipfile.ZipFile,
-    db: Session,
-    match_id: int,
-    number: int,
-    prefix: str = "",
-) -> None:
-    """把每個 rally、每台相機的合併後 2D CSV 寫進 zip，路徑前面可加 prefix。"""
-    rows_by_camera: dict[int, dict[int, dict]] = {}
-    for row in load_ball_2d_rows(db, match_id, 0, ALL_FRAMES, source="corrected"):
-        rows_by_camera.setdefault(row["camera_index"], {})[row["frame"]] = row
-
-    rallies = (
-        db.query(Rally)
-        .filter(Rally.match_id == match_id)
-        .order_by(Rally.start_frame)
-        .all()
-    )
-
-    for rally in rallies:
-        # 上傳格式的 Frame 介於 0（含）與 end - start（不含）
-        span = range(rally.start_frame, rally.end_frame)
-        for camera_index in sorted(rows_by_camera):
-            camera_rows = rows_by_camera[camera_index]
-            frames = [frame for frame in span if frame in camera_rows]
-            if not frames:
-                continue
-            path = (
-                f"{prefix}rally{rally.rally_index}/view{camera_index}/v3/"
-                f"match{number}_{rally.rally_index}_{rally.start_frame}_"
-                f"{rally.end_frame}_view{camera_index}_ball.csv"
-            )
-            zipped.writestr(path, _csv_text(
-                ["Frame", "Visibility", "X", "Y"],
-                [
-                    [
-                        frame - rally.start_frame,
-                        camera_rows[frame]["visibility"],
-                        _format_coordinate(camera_rows[frame]["x"]),
-                        _format_coordinate(camera_rows[frame]["y"]),
-                    ]
-                    for frame in frames
-                ],
-            ))
-
-
 @router.get("/matches/{match_id}/traj2d/corrections/export")
 def export_corrected_ball_2d(
     match_id: int,
@@ -345,9 +299,44 @@ def export_corrected_ball_2d(
     match = _require_match(db, match_id)
     number = match_number if match_number is not None else match.id
 
+    rows_by_camera: dict[int, dict[int, dict]] = {}
+    for row in load_ball_2d_rows(db, match_id, 0, ALL_FRAMES, source="corrected"):
+        rows_by_camera.setdefault(row["camera_index"], {})[row["frame"]] = row
+
+    rallies = (
+        db.query(Rally)
+        .filter(Rally.match_id == match_id)
+        .order_by(Rally.start_frame)
+        .all()
+    )
+
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zipped:
-        write_corrected_ball_2d(zipped, db, match_id, number)
+        for rally in rallies:
+            # 上傳格式的 Frame 介於 0（含）與 end - start（不含）
+            span = range(rally.start_frame, rally.end_frame)
+            for camera_index in sorted(rows_by_camera):
+                camera_rows = rows_by_camera[camera_index]
+                frames = [frame for frame in span if frame in camera_rows]
+                if not frames:
+                    continue
+                path = (
+                    f"rally{rally.rally_index}/view{camera_index}/v3/"
+                    f"match{number}_{rally.rally_index}_{rally.start_frame}_"
+                    f"{rally.end_frame}_view{camera_index}_ball.csv"
+                )
+                zipped.writestr(path, _csv_text(
+                    ["Frame", "Visibility", "X", "Y"],
+                    [
+                        [
+                            frame - rally.start_frame,
+                            camera_rows[frame]["visibility"],
+                            _format_coordinate(camera_rows[frame]["x"]),
+                            _format_coordinate(camera_rows[frame]["y"]),
+                        ]
+                        for frame in frames
+                    ],
+                ))
 
         corrections = list_ball_2d_corrections(match_id, db=db)
         zipped.writestr("corrections.csv", _csv_text(
