@@ -91,25 +91,24 @@ export function PlaybackUI({
     onPointerLeave: stopHold,
     onPointerCancel: stopHold
   });
-  return <div className="flex items-center justify-center gap-1.5 transition-opacity duration-300 opacity-100 min-w-0" role="group" aria-label="影片播放控制">
+  return <div className="flex items-center justify-center gap-2 transition-opacity duration-300 opacity-100 min-w-0" role="group" aria-label="影片播放控制">
       <button type="button" onClick={goPrevRally} disabled={!goPrevRally} className="w-8 h-8 flex items-center justify-center text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 rounded-md shrink-0" title="上一個 Rally" aria-label="上一個 Rally">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M11 18V6L2.5 12 11 18zm10 0V6l-8.5 6 8.5 6z" /></svg>
-      </button>
-      <button type="button" onClick={() => setCurrentTime(Math.max(0, currentTime - stepSmall))} {...holdEvents(-stepSmall)} className="w-8 h-8 flex items-center justify-center text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 rounded-md shrink-0" title="上一影格（長按連續倒退）" aria-label="上一影格">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M15 18V6l-8.5 6L15 18zm2-12h2v12h-2z" /></svg>
-      </button>
-      <button type="button" onClick={togglePlaying} className="w-9 h-8 flex items-center justify-center bg-cyan-600 hover:bg-cyan-500 rounded-md text-white shadow-[0_0_10px_rgba(8,145,178,0.3)] transition-transform active:scale-95 shrink-0" title={playing ? '暫停' : '播放'} aria-label={playing ? '暫停' : '播放'}>
-        {playing ? <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg> : <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M5 3l14 9-14 9V3z" /></svg>}
-      </button>
-      <button type="button" onClick={() => setCurrentTime(currentTime + stepSmall)} {...holdEvents(stepSmall)} className="w-8 h-8 flex items-center justify-center text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 rounded-md shrink-0" title="下一影格（長按連續前進）" aria-label="下一影格">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M9 6v12l8.5-6L9 6zm-4 0h2v12H5z" /></svg>
       </button>
       <button type="button" onClick={goNextRally} disabled={!goNextRally} className="w-8 h-8 flex items-center justify-center text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 rounded-md shrink-0" title="下一個 Rally" aria-label="下一個 Rally">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M13 6v12l8.5-6L13 6zM3 6v12l8.5-6L3 6z" /></svg>
       </button>
-      <div className="w-px h-6 mx-0.5 bg-zinc-700 shrink-0" />
-      <button type="button" onClick={() => setCurrentTime(selection.inTime || 0)} className="w-8 h-8 flex items-center justify-center text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 rounded-md shrink-0" title="從選取區間起點重播" aria-label="重新開始">
+      <button type="button" onClick={() => setCurrentTime(Math.max(0, currentTime - stepSmall))} {...holdEvents(-stepSmall)} className="w-7 h-7 flex items-center justify-center text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 rounded-md shrink-0" title="上一影格（長按連續倒退）" aria-label="上一影格">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M15 18V6l-8.5 6L15 18zm2-12h2v12h-2z" /></svg>
+      </button>
+      <button type="button" onClick={() => setCurrentTime(selection.inTime || 0)} className="w-7 h-7 flex items-center justify-center text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 rounded-md shrink-0" title="從選取區間起點重播" aria-label="重新開始">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg>
+      </button>
+      <button type="button" onClick={togglePlaying} className="w-8 h-8 flex items-center justify-center bg-cyan-600 hover:bg-cyan-500 rounded-md text-white shadow-[0_0_10px_rgba(8,145,178,0.3)] transition-transform active:scale-95 shrink-0" title={playing ? '暫停' : '播放'} aria-label={playing ? '暫停' : '播放'}>
+        {playing ? <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></svg> : <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5"><path d="M5 3l14 9-14 9V3z" /></svg>}
+      </button>
+      <button type="button" onClick={() => setCurrentTime(currentTime + stepSmall)} {...holdEvents(stepSmall)} className="w-7 h-7 flex items-center justify-center text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 rounded-md shrink-0" title="下一影格（長按連續前進）" aria-label="下一影格">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M9 6v12l8.5-6L9 6zm-4 0h2v12H5z" /></svg>
       </button>
       <div className="flex bg-zinc-900 border border-zinc-800 rounded-md overflow-hidden shrink-0" role="group" aria-label="播放倍速">
         {[0.125, 0.25, 0.5, 1, 2].map(speed => <button type="button" key={speed} onClick={() => setPlaybackRate(speed)} aria-label={`${speed} 倍速`} aria-pressed={Number(playbackRate) === speed} className={`px-2 py-1 text-[10px] font-bold transition-colors ${Number(playbackRate) === speed ? 'bg-cyan-600 text-white' : 'text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800'}`}>{speed}x</button>)}
@@ -291,6 +290,39 @@ export default function TimelinePanel() {
       return next;
     });
   };
+
+  // 軌道開關收在下拉選單裡（攤在標題列上會擋到其他按鈕）。標題列是
+  // overflow-hidden，選單用 fixed 定位在按鈕下方才不會被切掉
+  const trackMenuButtonRef = useRef(null);
+  const trackMenuRef = useRef(null);
+  const [trackMenuPosition, setTrackMenuPosition] = useState(null);
+  const toggleTrackMenu = () => {
+    if (trackMenuPosition) {
+      setTrackMenuPosition(null);
+      return;
+    }
+    const bounds = trackMenuButtonRef.current?.getBoundingClientRect();
+    if (bounds) setTrackMenuPosition({ top: bounds.bottom + 4, right: window.innerWidth - bounds.right });
+  };
+  useEffect(() => {
+    if (!trackMenuPosition) return undefined;
+    const close = () => setTrackMenuPosition(null);
+    const handlePointerDown = event => {
+      if (trackMenuRef.current?.contains(event.target) || trackMenuButtonRef.current?.contains(event.target)) return;
+      close();
+    };
+    const handleKeyDown = event => {
+      if (event.key === 'Escape') close();
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', close);
+    };
+  }, [trackMenuPosition]);
   const showViewMetrics = visibleTracks.distance || visibleTracks.speed;
   const matchId = useAppStore(s => s.matchId);
   const {
@@ -1179,16 +1211,28 @@ export default function TimelinePanel() {
         </div>
 
         <div className="flex flex-1 basis-0 items-center justify-end gap-2 min-w-0">
-          <div className="flex bg-zinc-900 border border-zinc-800 rounded-md p-0.5 gap-0.5 shrink-0" title="顯示 / 隱藏軌道">
-            {TRACK_TOGGLES.map(([key, label, color, dashed]) => <button key={key} type="button" onClick={() => toggleTrack(key)} className={`h-6 px-2 rounded flex items-center gap-1.5 text-[11px] transition-colors ${visibleTracks[key] ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'}`}>
-                {dashed ? <span className="w-3 border-t border-dashed" style={{
+          <button ref={trackMenuButtonRef} type="button" onClick={toggleTrackMenu} className={`h-7 px-2.5 flex items-center gap-1.5 rounded-md border text-[11px] shrink-0 transition-colors ${trackMenuPosition ? 'border-zinc-600 bg-zinc-800 text-zinc-100' : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800'}`} title="顯示 / 隱藏軌道" aria-haspopup="menu" aria-expanded={Boolean(trackMenuPosition)}>
+            軌道
+            <span className="font-mono text-zinc-500">
+              {TRACK_TOGGLES.filter(([key]) => visibleTracks[key]).length}/{TRACK_TOGGLES.length}
+            </span>
+            <span className="text-zinc-500">▾</span>
+          </button>
+
+          {trackMenuPosition && <div ref={trackMenuRef} role="menu" className="fixed z-50 min-w-[9rem] py-1 rounded-md border border-zinc-700 bg-zinc-900 shadow-lg shadow-black/50" style={{
+          top: trackMenuPosition.top,
+          right: trackMenuPosition.right
+        }}>
+              {TRACK_TOGGLES.map(([key, label, color, dashed]) => <button key={key} type="button" role="menuitemcheckbox" aria-checked={Boolean(visibleTracks[key])} onClick={() => toggleTrack(key)} className={`w-full h-7 px-3 flex items-center gap-2 text-left text-[11px] hover:bg-zinc-800 transition-colors ${visibleTracks[key] ? 'text-zinc-100' : 'text-zinc-500'}`}>
+                  <span className={`w-3 text-center ${visibleTracks[key] ? 'text-zinc-200' : 'text-transparent'}`}>✓</span>
+                  {dashed ? <span className="w-3 border-t border-dashed" style={{
               borderColor: visibleTracks[key] ? color : '#3f3f46'
             }} /> : <span className="w-1.5 h-1.5 rounded-full" style={{
               background: visibleTracks[key] ? color : '#3f3f46'
             }} />}
-                {label}
-              </button>)}
-          </div>
+                  {label}
+                </button>)}
+            </div>}
 
           <div className="hidden xl:flex items-center bg-zinc-900 border border-zinc-800 rounded-md overflow-hidden shrink-0">
             <button type="button" onClick={() => zoomBy(1 / 1.25)} className={`${headerButton} w-7`} title="縮小">
