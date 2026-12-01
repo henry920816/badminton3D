@@ -130,8 +130,8 @@ export default function VideoPanel() {
   const setCurrentFrame = useAppStore(state => state.setCurrentFrame);
   const setCurrentTime = useAppStore(state => state.setCurrentTime);
   const trajectoryMap = useAppStore(state => state.trajByFrame);
-  // 已移除 3D 修正頁面；影片保留原始 3D 空心投影，不畫候選預覽。
-  const candidate3DPoint = null;
+  const traj3DPreviewPoints = useAppStore(state => state.traj3DPreviewPoints);
+  const candidate3DPoint = useMemo(() => (traj3DPreviewPoints || []).find(point => Number(point?.frame) === currentFrame) || null, [traj3DPreviewPoints, currentFrame]);
   const upsertTrajPoints = useAppStore(state => state.upsertTrajPoints);
   const removeTrajFrames = useAppStore(state => state.removeTrajFrames);
   const ball2DSource = useAppStore(state => state.ball2DSource);
@@ -435,7 +435,7 @@ export default function VideoPanel() {
     return () => {
       window.removeEventListener('resize', handleResize);
     };
-  }, [activeCameraParams, trajectoryMap, activeBall2DMap, currentFrame, showProjection, showBall2D, ball2DAvailable, repair2DMode, activeRepair2DObservation, repair2DPreviewPoint, epipolarGuide, correctionOverlay]);
+  }, [activeCameraParams, trajectoryMap, candidate3DPoint, activeBall2DMap, currentFrame, showProjection, showBall2D, ball2DAvailable, repair2DMode, activeRepair2DObservation, repair2DPreviewPoint, epipolarGuide, correctionOverlay]);
   useEffect(() => {
     const target = videoWrapRef.current;
     if (!target) {
@@ -448,7 +448,7 @@ export default function VideoPanel() {
     return () => {
       observer.disconnect();
     };
-  }, [activeSource, activeCameraParams, trajectoryMap, activeBall2DMap, currentFrame, showProjection, showBall2D, ball2DAvailable, repair2DMode, activeRepair2DObservation, repair2DPreviewPoint, epipolarGuide, correctionOverlay]);
+  }, [activeSource, activeCameraParams, trajectoryMap, candidate3DPoint, activeBall2DMap, currentFrame, showProjection, showBall2D, ball2DAvailable, repair2DMode, activeRepair2DObservation, repair2DPreviewPoint, epipolarGuide, correctionOverlay]);
   useEffect(() => {
     ball2DInflightRef.current = new Set();
     setRepair2DMode(false);

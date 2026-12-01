@@ -77,6 +77,9 @@ export const api = {
   fillMissing3D: (matchId, payload) => request(`/matches/${matchId}/traj3d/fill-missing`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)}),
   undo3DProjectionAlignment: (matchId, versionId) => request(`/matches/${matchId}/traj3d/align-2d/${versionId}/undo`, {method: 'POST'}),
   redo3DProjectionAlignment: (matchId, versionId) => request(`/matches/${matchId}/traj3d/align-2d/${versionId}/redo`, {method: 'POST'}),
+  refitTraj3DByAnchors: (matchId, payload) => request(`/matches/${matchId}/traj3d/anchor-refit`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)}),
+  undoTraj3DAnchorRefit: (matchId, versionId) => request(`/matches/${matchId}/traj3d/anchor-refit/${versionId}/undo`, {method: 'POST'}),
+  redoTraj3DAnchorRefit: (matchId, versionId) => request(`/matches/${matchId}/traj3d/anchor-refit/${versionId}/redo`, {method: 'POST'}),
   analyzeTraj3D: (matchId, payload) => request(`/matches/${matchId}/traj3d/analyze`, {
     method: 'POST',
     headers: {

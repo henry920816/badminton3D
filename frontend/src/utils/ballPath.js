@@ -313,7 +313,7 @@ function isHit(velocityIn, velocityOut, minTurnDegrees) {
   return turn > minTurnDegrees * Math.PI / 180;
 }
 
-// 擊球位置由這裡算出來。兩邊各算一次的話，球拍轉向的擊球時刻
+// 擊球位置由這裡算出來。兩邊各算一次的話，擊球時刻
 // 會和畫出來的位置對不起來。
 function analyzeBallFlight(points, fps, options = TRAJ_FLIGHT_OPTIONS) {
   const empty = {
