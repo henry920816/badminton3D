@@ -766,12 +766,16 @@ function CourtRef() {
         <meshStandardMaterial color="#166534" />
       </mesh>
 
-      <lineSegments>
-        <edgesGeometry>
-          <planeGeometry args={[courtWidth, courtLength]} />
-        </edgesGeometry>
-        <lineBasicMaterial color="white" linewidth={2} />
-      </lineSegments>
+      {/* 外框：底線與雙打邊線。WebGL 的線寬固定 1px 看不清楚，和其他線一樣用 4 cm 寬的面，
+          線的外緣就是場地邊界 */}
+      {[1, -1].map(side => <mesh key={`end${side}`} position={[0, -0.49, side * (courtLength / 2 - 0.02)]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[courtWidth, 0.04]} />
+          <meshBasicMaterial color="white" />
+        </mesh>)}
+      {[1, -1].map(side => <mesh key={`side${side}`} position={[side * (courtWidth / 2 - 0.02), -0.49, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[0.04, courtLength]} />
+          <meshBasicMaterial color="white" />
+        </mesh>)}
 
       <mesh position={[0, -0.49, 1.98]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[courtWidth, 0.04]} />
@@ -803,20 +807,57 @@ function CourtRef() {
         <meshBasicMaterial color="white" />
       </mesh>
 
-      <mesh position={[0, netHeight / 2 - 0.48, 0]}>
-        <boxGeometry args={[courtWidth + 0.5, netHeight, 0.02]} />
-        <meshStandardMaterial color="#cbd5e1" opacity={0.6} transparent />
+      {/* 中線：前發球線到底線，分開左右發球區 */}
+      {[1, -1].map(side => <mesh key={side} position={[0, -0.49, side * (1.98 + courtLength / 2) / 2]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[0.04, courtLength / 2 - 1.98]} />
+          <meshBasicMaterial color="white" />
+        </mesh>)}
+
+      <NetRef width={courtWidth} postHeight={netHeight} floorY={-0.5} />
+    </group>;
+}
+
+// 球網規格：網柱立在雙打邊線上、高 1.55 m；網子本身上下 0.76 m，掛在網柱之間，
+// 頂端是 75 mm 的白色網帶。網眼實際約 2 cm，畫得太密會糊成一片，這裡用 8 cm 示意
+const NET_DEPTH = 0.76;
+const NET_TAPE = 0.075;
+const NET_MESH = 0.08;
+function NetRef({
+  width,
+  postHeight,
+  floorY
+}) {
+  const top = floorY + postHeight;
+  const bottom = top - NET_DEPTH;
+  const meshGeometry = useMemo(() => {
+    const vertices = [];
+    const half = width / 2;
+    for (let x = -half; x <= half + 1e-6; x += NET_MESH) vertices.push(x, bottom, 0, x, top - NET_TAPE, 0);
+    for (let y = bottom; y <= top - NET_TAPE + 1e-6; y += NET_MESH) vertices.push(-half, y, 0, half, y, 0);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    return geometry;
+  }, [width, top, bottom]);
+  useEffect(() => () => meshGeometry.dispose(), [meshGeometry]);
+  return <group>
+      <lineSegments geometry={meshGeometry}>
+        <lineBasicMaterial color="#e5e7eb" opacity={0.45} transparent />
+      </lineSegments>
+
+      {/* 白色網帶與底繩 */}
+      <mesh position={[0, top - NET_TAPE / 2, 0]}>
+        <boxGeometry args={[width, NET_TAPE, 0.012]} />
+        <meshStandardMaterial color="#f8fafc" />
+      </mesh>
+      <mesh position={[0, bottom, 0]} rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry args={[0.006, 0.006, width]} />
+        <meshStandardMaterial color="#d4d4d8" />
       </mesh>
 
-      <mesh position={[courtWidth / 2 + 0.25, netHeight / 2 - 0.49, 0]}>
-        <cylinderGeometry args={[0.05, 0.05, netHeight]} />
-        <meshStandardMaterial color="#e5e7eb" />
-      </mesh>
-
-      <mesh position={[-(courtWidth / 2 + 0.25), netHeight / 2 - 0.49, 0]}>
-        <cylinderGeometry args={[0.05, 0.05, netHeight]} />
-        <meshStandardMaterial color="#e5e7eb" />
-      </mesh>
+      {[1, -1].map(side => <mesh key={side} position={[side * width / 2, floorY + postHeight / 2, 0]}>
+          <cylinderGeometry args={[0.025, 0.025, postHeight]} />
+          <meshStandardMaterial color="#e5e7eb" />
+        </mesh>)}
     </group>;
 }
 function CameraMarker({
