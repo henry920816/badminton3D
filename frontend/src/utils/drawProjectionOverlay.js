@@ -1,6 +1,6 @@
 import { project3DToImage } from './cameraProjection.js';
 
-function getObjectContainRect(container, video) {
+export function getObjectContainRect(container, video) {
   const boxWidth = Math.max(1, Math.round(container?.clientWidth || video?.clientWidth || 0));
   const boxHeight = Math.max(1, Math.round(container?.clientHeight || video?.clientHeight || 0));
   const videoWidth = video?.videoWidth || 1280;
@@ -156,7 +156,8 @@ export function drawProjectionOverlay({
     const width = Number(cameraParams.imageWidth || video.videoWidth || 1920);
     const height = Number(cameraParams.imageHeight || video.videoHeight || 1200);
     context.save();
-    context.strokeStyle = 'rgba(34,211,238,0.65)';
+    // 2D 修正畫白線，和青色的 2D 標註圈分得開；2D 修復維持青色
+    context.strokeStyle = correctionOverlay ? 'rgba(255,255,255,0.75)' : 'rgba(34,211,238,0.65)';
     context.lineWidth = 1.3;
     context.setLineDash([5, 4]);
     for (const line of epipolarGuide.lines) {
@@ -170,11 +171,6 @@ export function drawProjectionOverlay({
       context.stroke();
     }
     context.restore();
-    const minimum = epipolarGuide.minimum;
-    if (minimum && Number.isFinite(minimum.u) && Number.isFinite(minimum.v)) {
-      drawPoint({ u: minimum.u, v: minimum.v, imageWidth: width, imageHeight: height,
-        fillStyle: '#f0abfc', hollow: true, strokeWidth: 2, radius: 7 });
-    }
   }
   const ball2DPoint = ball2DMap?.get(currentFrame);
   if (showBall2D && Number(ball2DPoint?.visibility) === 1) {

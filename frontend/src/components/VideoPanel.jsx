@@ -1,12 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../store.js';
 import { API_BASE } from '../config.js';
-import { drawProjectionOverlay, getImagePointFromPointer } from '../utils/drawProjectionOverlay.js';
+import { drawProjectionOverlay, getImagePointFromPointer, getObjectContainRect } from '../utils/drawProjectionOverlay.js';
 import { api } from '../api.js';
 import { useRallyBallData } from '../utils/useRallyBallData.js';
 import { useBall2DVisibleRows, useBall2DRangeLabels } from '../utils/usePairwiseBallPoints.js';
 import { computeEpipolarGuide } from '../utils/epipolarGuide.js';
+import { useCorrection2DReferences } from '../utils/useCorrection2DReferences.js';
 import Ball2DCorrectionPanel from './Ball2DCorrectionPanel.jsx';
+import Magnifier from './Magnifier.jsx';
 
 // 後端 get_traj2d 的 end 預設值，代表「這台相機全部」
 const ALL_FRAMES = 999999999;
@@ -315,9 +317,34 @@ export default function VideoPanel() {
       y: point.y
     });
   };
+  // 參考視角（其他相機的極線）與「確認 3D」
+  const correctionReferences = useCorrection2DReferences({
+    active: correction2DMode,
+    matchId,
+    currentFrame,
+    setCurrentFrame,
+    setPlaying,
+    activeCamera,
+    activeCameraParams,
+    projectionAvailable,
+    safeCameras,
+    activeOriginal2D,
+    activeCorrection,
+    ball2DByCameraFrame,
+    rangeLabels,
+    advance: correction2DAdvance,
+    historyRevision: ball2DHistoryRevision,
+    setSaving: setCorrection2DSaving,
+    setError: setCorrection2DError,
+    applyCorrectionToView
+  });
+
+  // 放大鏡要知道影片內容在 container 裡的實際範圍（object-contain 之後）
+  const getVideoContentRect = useCallback(() => videoWrapRef.current && videoRef.current ? getObjectContainRect(videoWrapRef.current, videoRef.current) : null, []);
   const toggleCorrection2DMode = () => {
     if (correction2DMode) {
       setCorrection2DMode(false);
+      correctionReferences.resetReferences();
       return;
     }
     if (repair2DMode) {
@@ -335,7 +362,10 @@ export default function VideoPanel() {
     return localVideoSrcMap[activeCamera.id] || resolveVideoUrl(activeCamera.video_url || activeCamera.url);
   }, [activeCamera, localVideoSrcMap]);
   const activeVideoIdentity = activeCamera?.id && activeSource ? `${activeCamera.id}|${activeSource}` : null;
+  const correctionGuide = correctionReferences.guide;
   const epipolarGuide = useMemo(() => {
+    // 2D 修正用面板上選的參考視角畫極線；2D 修復才看「極線參考」開關
+    if (correction2DMode) return correctionGuide;
     if (!showEpipolarGuide || !(correction2DMode || repair2DMode) || !projectionAvailable || rangeLabels.status !== 'ready') return null;
     const references = (rangeLabels.points || [])
       .filter(label => Number(label.frame) === currentFrame && Number(label.camera_index) !== Number(activeCamera?.index))
@@ -346,7 +376,7 @@ export default function VideoPanel() {
       }))
       .filter(label => label.params?.intrinsic && label.params?.extrinsic);
     return computeEpipolarGuide({targetParams: activeCameraParams, references});
-  }, [showEpipolarGuide, correction2DMode, repair2DMode, projectionAvailable, rangeLabels.status,
+  }, [showEpipolarGuide, correction2DMode, correctionGuide, repair2DMode, projectionAvailable, rangeLabels.status,
       rangeLabels.points, currentFrame, activeCamera?.index, safeCameras, activeCameraParams]);
   const redrawOverlay = () => {
     drawProjectionOverlay({
@@ -911,11 +941,11 @@ export default function VideoPanel() {
                 2D 修正
               </button>
 
-              {(correction2DMode || repair2DMode) && <button type="button"
+              {repair2DMode && <button type="button"
                 disabled={!projectionAvailable || rangeLabels.status !== 'ready'}
                 onClick={() => setShowEpipolarGuide(value => !value)}
                 className={overlayButtonClass(projectionAvailable && rangeLabels.status === 'ready', showEpipolarGuide)}
-                title="顯示其他相機的 2D 標註對應的極線；紫圈是幾何交會參考，需人工確認。">
+                title="顯示其他相機的 2D 標註對應的極線，需人工確認。">
                 <OverlayDot color="#22d3ee" active={showEpipolarGuide} hollow />
                 極線參考
               </button>}
@@ -978,6 +1008,8 @@ export default function VideoPanel() {
         }} preload="auto" playsInline onClick={repair2DMode || correction2DMode ? undefined : togglePlaying} />
 
             <canvas ref={overlayCanvasRef} onPointerDown={correction2DMode ? handleCorrection2DPointerDown : handleRepair2DPointerDown} className={['absolute inset-0', repair2DMode && lastRepair2DId == null || correction2DMode ? 'pointer-events-auto cursor-crosshair' : 'pointer-events-none'].join(' ')} />
+
+            <Magnifier active={correction2DMode} videoRef={videoRef} overlayCanvasRef={overlayCanvasRef} containerRef={videoWrapRef} getContentRect={getVideoContentRect} />
           </div>}
 
         {activeSource && repair2DMode && <div className="absolute left-3 bottom-3 z-30 w-80 max-w-[calc(100%_-_1.5rem)] rounded border border-fuchsia-700/80 bg-zinc-950/95 p-3 text-xs text-zinc-200 shadow-2xl backdrop-blur">
@@ -1098,6 +1130,6 @@ export default function VideoPanel() {
       </div>
 
       {/* 放在影片區下方，不疊在影片上 */}
-      {correction2DMode && <Ball2DCorrectionPanel frame={currentFrame} original={activeOriginal2D} correction={activeCorrection} source={ball2DSource} canClick={Boolean(activeSource)} saving={correction2DSaving} error={correction2DError} advance={correction2DAdvance} onAdvanceChange={setCorrection2DAdvance} correctionCount={activeCorrectionMap?.size || 0} onMarkHidden={markCorrection2DHidden} onClear={clearCorrection2D} onClose={toggleCorrection2DMode} />}
+      {correction2DMode && <Ball2DCorrectionPanel frame={currentFrame} original={activeOriginal2D} correction={activeCorrection} source={ball2DSource} canClick={Boolean(activeSource)} saving={correction2DSaving} error={correction2DError} advance={correction2DAdvance} onAdvanceChange={setCorrection2DAdvance} correctionCount={activeCorrectionMap?.size || 0} onMarkHidden={markCorrection2DHidden} onClear={clearCorrection2D} onClose={toggleCorrection2DMode} referenceOptions={correctionReferences.referenceOptions} onToggleReference={correctionReferences.toggleReference} threshold={correctionReferences.threshold} snapPlan={correctionReferences.snapPlan} onConfirmSnap={correctionReferences.confirmSnap} canUndoSnap={correctionReferences.canUndoSnap} onUndoSnap={correctionReferences.undoSnap} />}
     </div>;
 }
