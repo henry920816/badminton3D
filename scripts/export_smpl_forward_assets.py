@@ -128,7 +128,16 @@ def write_binary(output_dir: Path, name: str, array: np.ndarray) -> dict[str, An
     }
 
 
-def export_assets(model_path: Path, output_dir: Path) -> None:
+def player_name_for(model_path: Path) -> str:
+    stem = model_path.stem.lower()
+    for name in ("female", "male", "neutral"):
+        if stem.endswith(name):
+            return name
+    return stem
+
+
+def export_assets(model_path: Path, output_dir: Path, player_name: str | None = None) -> None:
+    player_name = player_name or player_name_for(model_path)
     model = load_model(model_path)
     v_template = np.ascontiguousarray(model["v_template"], dtype=np.float32)
     shapedirs = np.ascontiguousarray(model["shapedirs"][:, :, :10], dtype=np.float32)
@@ -172,11 +181,11 @@ def export_assets(model_path: Path, output_dir: Path) -> None:
     )
     player_dir = output_dir / "players"
     player_dir.mkdir(parents=True, exist_ok=True)
-    (player_dir / "neutral.json").write_text(
+    (player_dir / f"{player_name}.json").write_text(
         json.dumps(
             {
                 "meta": {
-                    "name": "neutral",
+                    "name": player_name,
                     "vertexCount": int(v_template.shape[0]),
                     "jointCount": int(j_regressor.shape[0]),
                 },
@@ -192,8 +201,9 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", type=Path, default=DEFAULT_MODEL)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--player-name", default=None, help="players/<name>.json; defaults to the model's gender")
     args = parser.parse_args()
-    export_assets(args.model, args.output_dir)
+    export_assets(args.model, args.output_dir, args.player_name)
     print(f"SMPL forward assets written to {args.output_dir}")
     return 0
 

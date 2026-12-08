@@ -281,6 +281,7 @@ Rally,Ball Round,Start,End,player,Hit Frame,New Hit Frame,Shot Type,Hand,Note,Di
   ```
 
   `gender` 可填 `male`、`female`、`neutral`。沒上傳時使用後端內建的 [reconstruction_gender.csv](backend/app/reconstruction_gender.csv)；上傳的優先。
+  前端畫人體時也用這個性別的 SMPL 模型（`frontend/public/models/smpl/forward/` 是 neutral，`forward/male/`、`forward/female/` 是男女），所以填的性別必須和算 `racket_transform` 時用的一樣，否則球拍會離開手。模型檔由 `scripts/export_smpl_forward_assets.py --model body_models/human_model_files/smpl/SMPL_MALE.pkl --output-dir frontend/public/models/smpl/forward/male` 產生。
 
 ### 7. 多視角影片
 
