@@ -22,7 +22,7 @@ const DEFAULT_SETTINGS = {
 const CATEGORY_CONFIG = {
   cameras: {
     title: '相機參數',
-    description: '選擇相機參數資料夾。系統會自動讀取其中的 Cam_*_intrinsic.npy 與 Cam_*_extrinsic.npy',
+    description: '選擇相機參數資料夾。系統會自動讀取其中的 Cam_*_intrinsic.npy 與 Cam_*_extrinsic.npy；不上傳時使用預設相機參數',
     buttonText: '選擇相機參數資料夾',
     accept: '.npy,application/octet-stream',
     required: true
@@ -67,12 +67,13 @@ const CAMERA_FILE_PATTERN = /^(?:cam(?:era)?[_-]?)?\d+[_-](intrinsic|extrinsic)\
 const BALL_2D_FILE_PATTERN = /^match\d+_\d+_\d+_\d+_view\d+(?:_calib)?_ball\.csv$/i;
 const UPLOAD_BATCH_MAX_FILES = 100;
 const UPLOAD_BATCH_MAX_BYTES = 64 * 1024 * 1024;
-function splitUploadBatches(files) {
+// entries: [{ file, path }]，path 為空時沿用瀏覽器給的 webkitRelativePath。
+function splitUploadBatches(entries) {
   const batches = [];
   let current = [];
   let currentBytes = 0;
-  for (const file of files || []) {
-    const size = Number(file?.size || 0);
+  for (const entry of entries || []) {
+    const size = Number(entry?.file?.size || 0);
     const wouldOverflowFiles = current.length >= UPLOAD_BATCH_MAX_FILES;
     const wouldOverflowBytes = current.length > 0 && currentBytes + size > UPLOAD_BATCH_MAX_BYTES;
     if (wouldOverflowFiles || wouldOverflowBytes) {
@@ -80,7 +81,7 @@ function splitUploadBatches(files) {
       current = [];
       currentBytes = 0;
     }
-    current.push(file);
+    current.push(entry);
     currentBytes += size;
   }
   if (current.length > 0) {
@@ -109,6 +110,53 @@ function categoryFileAllowed(category, file) {
 }
 function filteredCategoryFiles(category, fileList) {
   return Array.from(fileList || []).filter(file => categoryFileAllowed(category, file));
+}
+const CATEGORY_ORDER = Object.keys(CATEGORY_CONFIG);
+function pathDirectories(path) {
+  return String(path || '').split('/').slice(0, -1);
+}
+function dirname(path) {
+  return pathDirectories(path).join('/');
+}
+// 一鍵上傳：依檔名決定類別；只有 ball 與 ball-mask 同為 {Score}.npy，靠資料夾名稱是否含 mask 區分。
+function classifyMatchFile(file, path) {
+  const name = String(file?.name || '');
+  const lower = name.toLowerCase();
+  if (CAMERA_FILE_PATTERN.test(name)) return 'cameras';
+  if (lower === 'rallyseg.csv' || lower === 'shot_annotated.csv') return 'rally-data';
+  if (BALL_2D_FILE_PATTERN.test(name)) return 'ball-2d';
+  if (lower === 'gender.csv' || lower.endsWith('.pth') || lower.endsWith('.npz')) return 'human-racket';
+  if (lower.endsWith('.npy')) {
+    const directories = pathDirectories(path);
+    if (directories.some(part => /racket|smpl/i.test(part))) return null;
+    return directories.some(part => /mask/i.test(part)) ? 'ball-mask' : 'ball';
+  }
+  return null;
+}
+function classifyMatchFolder(fileList) {
+  const groups = Object.fromEntries(CATEGORY_ORDER.map(category => [category, []]));
+  let ignored = 0;
+  for (const file of Array.from(fileList || [])) {
+    const fullPath = String(file.webkitRelativePath || file.name).replace(/\\/g, '/');
+    const parts = fullPath.split('/');
+    // 去掉使用者選的最外層資料夾，路徑就和「各類別選資料夾」上傳時一致（例如 rally/set1/RallySeg.csv）。
+    const path = parts.length > 1 ? parts.slice(1).join('/') : fullPath;
+    const category = classifyMatchFile(file, path);
+    if (category) {
+      groups[category].push({ file, path });
+    } else {
+      ignored += 1;
+    }
+  }
+  const problems = [];
+  const cameraFolders = new Set(groups.cameras.map(entry => dirname(entry.path)));
+  const rallyRoots = new Set(groups['rally-data']
+    .filter(entry => entry.file.name.toLowerCase() === 'rallyseg.csv')
+    .map(entry => dirname(dirname(entry.path))));
+  if (cameraFolders.size > 1 || rallyRoots.size > 1) {
+    problems.push('這個資料夾裡好像有不只一場比賽（相機參數或 Rally 資料夾出現在多個位置）。請選單一比賽的資料夾。');
+  }
+  return { groups, ignored, problems };
 }
 function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -203,6 +251,9 @@ function CategorySummary({
     return '尚未上傳';
   }
   if (category === 'cameras') {
+    if (data.using_default) {
+      return `使用預設相機參數（${data.camera_count || 0} 台相機）`;
+    }
     return `${data.camera_count || 0} 台相機，` + `${data.file_count || 0} 個檔案`;
   }
   if (category === 'rally-data') {
@@ -231,6 +282,10 @@ function CategoryCard({
   const hasFiles = fileCount > 0;
   let stateClass = 'border-zinc-700 ' + 'bg-zinc-900/60';
   let stateText = config.required ? '必要資料' : '選填資料';
+  if (!hasFiles && data?.using_default) {
+    stateClass = 'border-emerald-800 ' + 'bg-emerald-950/10';
+    stateText = '✓ 未上傳，使用預設值';
+  }
   if (hasFiles && data?.valid) {
     stateClass = 'border-emerald-700 ' + 'bg-emerald-950/20';
     stateText = '✓ 已通過檢查';
@@ -253,7 +308,7 @@ function CategoryCard({
             </div>
 
             <div className="rounded-full border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-400">
-              {config.required ? '必要' : '選填'}
+              {data?.using_default ? '有預設值' : config.required ? '必要' : '選填'}
             </div>
           </div>
 
@@ -271,7 +326,7 @@ function CategoryCard({
           <div className={`
               mt-1
               text-xs
-              ${hasFiles && !data?.valid ? 'text-red-300' : hasFiles ? 'text-emerald-300' : 'text-zinc-500'}
+              ${hasFiles && !data?.valid ? 'text-red-300' : hasFiles || data?.using_default ? 'text-emerald-300' : 'text-zinc-500'}
             `}>
             {stateText}
           </div>
@@ -343,6 +398,68 @@ function CategoryCard({
       <MessageList title="此類型提醒" items={data?.warnings} tone="warning" />
     </div>;
 }
+function MatchFolderCard({
+  disabled,
+  running,
+  busyCategory,
+  report,
+  categories,
+  onChoose
+}) {
+  // 資料夾裡沒找到、而且工作階段裡也還沒有的類別，才需要提醒補傳。
+  const stillMissing = (report?.notFound || []).filter(category => !(categories?.[category]?.file_count > 0));
+  const defaultCameras = stillMissing.includes('cameras') && categories?.cameras?.using_default;
+  const missingRequired = stillMissing.filter(category => CATEGORY_CONFIG[category].required && !(category === 'cameras' && defaultCameras));
+  const missingOptional = stillMissing.filter(category => !CATEGORY_CONFIG[category].required);
+  return <div className="rounded-lg border border-indigo-700 bg-indigo-950/20 p-4">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold">
+            一鍵上傳整場比賽資料夾
+          </div>
+
+          <div className="mt-1 text-xs leading-5 text-zinc-400">
+            選擇一場比賽的最外層資料夾（裡面放 cameras、rally、ball、ball-mask、ball-2d、new_racket_npz 等子資料夾），系統會依檔名與資料夾自動分到下方各類別並上傳。資料夾裡缺的類別，再用下方各類別的按鈕個別補傳。
+          </div>
+        </div>
+
+        <button type="button" disabled={disabled} onClick={onChoose} className="shrink-0 rounded border border-indigo-500 bg-indigo-600 px-4 py-2 text-sm hover:bg-indigo-500 disabled:opacity-40">
+          {running ? '正在上傳…' : '選擇比賽資料夾'}
+        </button>
+      </div>
+
+      {running && busyCategory && <div className="mt-2 text-xs text-indigo-200">
+          正在上傳：{CATEGORY_CONFIG[busyCategory]?.title}
+        </div>}
+
+      {report && !running && <div className="mt-3 space-y-1 text-xs leading-6">
+          {Object.keys(report.uploaded).length > 0 && <div className="text-emerald-300">
+              ✓ 已上傳：
+              {Object.entries(report.uploaded).map(([category, count]) => `${CATEGORY_CONFIG[category].title} ${count} 檔`).join('、')}
+            </div>}
+
+          {report.failed.map(({ category, message }) => <div key={category} className="whitespace-pre-wrap text-red-300">
+              ✕ {CATEGORY_CONFIG[category].title}上傳失敗：{message}
+            </div>)}
+
+          {missingRequired.length > 0 && <div className="text-red-300">
+              ✕ 資料夾裡沒找到必要資料：{missingRequired.map(category => CATEGORY_CONFIG[category].title).join('、')}，請在下方個別補傳
+            </div>}
+
+          {defaultCameras && <div className="text-emerald-300">
+              ✓ 資料夾裡沒有相機參數，將使用預設相機參數；要用別的相機參數請在下方個別上傳
+            </div>}
+
+          {missingOptional.length > 0 && <div className="text-amber-300">
+              • 資料夾裡沒找到選填資料：{missingOptional.map(category => CATEGORY_CONFIG[category].title).join('、')}；需要的話可在下方個別補傳
+            </div>}
+
+          {report.ignored > 0 && <div className="text-zinc-500">
+              另有 {report.ignored} 個檔案不屬於任何類別，已略過
+            </div>}
+        </div>}
+    </div>;
+}
 export default function DatasetUploadButton() {
   const inputRefs = useRef({});
   const sessionTokenRef = useRef(null);
@@ -363,7 +480,9 @@ export default function DatasetUploadButton() {
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
   const [advanced, setAdvanced] = useState(false);
-  const busy = status === 'creating' || status === 'finalizing' || Boolean(busyCategory);
+  const [bulkRunning, setBulkRunning] = useState(false);
+  const [bulkReport, setBulkReport] = useState(null);
+  const busy = status === 'creating' || status === 'finalizing' || Boolean(busyCategory) || bulkRunning;
   const categories = session?.categories || {};
   const cameras = Array.isArray(categories.cameras?.items) ? categories.cameras.items : [];
   const reconstructionCandidates = Array.isArray(categories['human-racket']?.items) ? categories['human-racket'].items : [];
@@ -390,6 +509,8 @@ export default function DatasetUploadButton() {
     setError('');
     setResult(null);
     setAdvanced(false);
+    setBulkRunning(false);
+    setBulkReport(null);
   };
   const mergeCameraSettings = data => {
     const nextCameras = data?.categories?.cameras?.items || [];
@@ -473,6 +594,34 @@ export default function DatasetUploadButton() {
     }
     inputRefs.current[category]?.click();
   };
+  // 上傳單一類別的檔案；失敗時拋出錯誤，由呼叫端決定怎麼顯示。
+  const uploadEntries = async (token, category, entries) => {
+    setProgress(previous => ({
+      ...previous,
+      [category]: 0
+    }));
+    const entrySize = entry => Number(entry?.file?.size || 0);
+    const batches = splitUploadBatches(entries);
+    const totalBytes = entries.reduce((sum, entry) => sum + entrySize(entry), 0);
+    let completedBytes = 0;
+    for (const [batchIndex, batch] of batches.entries()) {
+      const batchBytes = batch.reduce((sum, entry) => sum + entrySize(entry), 0);
+      const data = await api.uploadDatasetCategory(token, category, batch.map(entry => entry.file), value => {
+        const uploadedInBatch = batchBytes * value / 100;
+        const aggregate = totalBytes > 0 ? Math.round((completedBytes + uploadedInBatch) / totalBytes * 100) : Math.round((batchIndex + value / 100) / batches.length * 100);
+        setProgress(previous => ({
+          ...previous,
+          [category]: Math.min(99, aggregate)
+        }));
+      }, batch.map(entry => entry.path || null));
+      completedBytes += batchBytes;
+      applySession(data);
+    }
+    setProgress(previous => ({
+      ...previous,
+      [category]: 100
+    }));
+  };
   const uploadCategory = async (category, fileList) => {
     const files = filteredCategoryFiles(category, fileList);
     if (!files.length) {
@@ -486,40 +635,56 @@ export default function DatasetUploadButton() {
     }
     setBusyCategory(category);
     setError('');
-    setProgress(previous => ({
-      ...previous,
-      [category]: 0
-    }));
     try {
-      const batches = splitUploadBatches(files);
-      const totalBytes = files.reduce((sum, file) => sum + Number(file?.size || 0), 0);
-      let completedBytes = 0;
-      let data = null;
-      for (const batch of batches) {
-        const batchBytes = batch.reduce((sum, file) => sum + Number(file?.size || 0), 0);
-        data = await api.uploadDatasetCategory(token, category, batch, value => {
-          const uploadedInBatch = batchBytes * value / 100;
-          const aggregate = totalBytes > 0 ? Math.round((completedBytes + uploadedInBatch) / totalBytes * 100) : Math.round((batches.indexOf(batch) + value / 100) / batches.length * 100);
-          setProgress(previous => ({
-            ...previous,
-            [category]: Math.min(99, aggregate)
-          }));
-        });
-        completedBytes += batchBytes;
-        applySession(data);
-      }
-      if (data) {
-        applySession(data);
-      }
-      setProgress(previous => ({
-        ...previous,
-        [category]: 100
-      }));
+      await uploadEntries(token, category, files.map(file => ({ file, path: null })));
     } catch (uploadError) {
       setError(errorText(uploadError));
     } finally {
       setBusyCategory(null);
     }
+  };
+  const uploadMatchFolder = async fileList => {
+    const token = sessionTokenRef.current;
+    if (!token) {
+      setError('上傳工作階段尚未建立完成');
+      return;
+    }
+    const { groups, ignored, problems } = classifyMatchFolder(fileList);
+    setBulkReport(null);
+    if (problems.length) {
+      setError(problems.join('\n'));
+      return;
+    }
+    const found = CATEGORY_ORDER.filter(category => groups[category].length > 0);
+    if (!found.length) {
+      setError('這個資料夾裡找不到可辨識的資料集檔案，請確認選的是一場比賽的最外層資料夾');
+      return;
+    }
+    setError('');
+    setBulkRunning(true);
+    const uploaded = {};
+    const failed = [];
+    try {
+      // 一類失敗不影響其他類，全部跑完再列出哪些要補。
+      for (const category of found) {
+        setBusyCategory(category);
+        try {
+          await uploadEntries(token, category, groups[category]);
+          uploaded[category] = groups[category].length;
+        } catch (uploadError) {
+          failed.push({ category, message: errorText(uploadError) });
+        }
+      }
+    } finally {
+      setBusyCategory(null);
+      setBulkRunning(false);
+    }
+    setBulkReport({
+      uploaded,
+      failed,
+      notFound: CATEGORY_ORDER.filter(category => !groups[category].length),
+      ignored
+    });
   };
   const clearCategory = async category => {
     const token = sessionTokenRef.current;
@@ -667,7 +832,7 @@ export default function DatasetUploadButton() {
                 </div>
 
                 <div className="mt-0.5 text-xs text-zinc-400">
-                  各類資料可選資料夾或一次選多個檔案補傳。已上傳的檔案可以替換，不必整份重傳；RallySeg.csv 與 shot_annotated.csv 建議用資料夾保留 Set 路徑。
+                  可一鍵選整場比賽的資料夾自動分類上傳，或各類資料個別選資料夾／多選檔案補傳。已上傳的檔案可以替換，不必整份重傳；RallySeg.csv 與 shot_annotated.csv 建議用資料夾保留 Set 路徑。
                 </div>
               </div>
 
@@ -689,11 +854,20 @@ export default function DatasetUploadButton() {
                 type="file" accept={config.accept} multiple className="hidden"
                 onChange={event => { uploadCategory(category, event.target.files); event.target.value = ''; }} />)}
 
+              <input ref={element => { inputRefs.current.__match_folder = element; }} type="file" multiple webkitdirectory="" directory="" className="hidden" onChange={event => {
+            uploadMatchFolder(event.target.files);
+            event.target.value = '';
+          }} />
+
               {status === 'creating' && <div className="rounded border border-indigo-700 bg-indigo-950/30 p-4 text-indigo-200">
                   正在建立資料集上傳工作階段……
                 </div>}
 
               {session && status !== 'success' && <>
+                  <MatchFolderCard disabled={busy} running={bulkRunning} busyCategory={busyCategory} report={bulkReport} categories={categories} onChoose={() => {
+                if (!busy) inputRefs.current.__match_folder?.click();
+              }} />
+
                   <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                     {Object.keys(CATEGORY_CONFIG).map(category => <CategoryCard key={category} category={category} data={categories[category]} uploading={busyCategory === category} progress={progress[category] || 0} disabled={busy} onChoose={() => {
                 chooseCategory(category);

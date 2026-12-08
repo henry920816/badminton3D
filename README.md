@@ -142,7 +142,7 @@ docker compose down
 
 ## 準備資料集檔案
 
-建立資料集前，先把一場比賽的檔案整理好。網頁會讓你**分類別**各選一個資料夾上傳，所以每一類放在哪個資料夾都可以；但下面標出的資料夾層級（Set 資料夾、`rally*/view*/v3`、比賽名稱資料夾）會被用來配對，必須保留。
+建立資料集前，先把一場比賽的檔案整理好。照下面的結構放在同一個資料夾，就能在建立畫面用「**一鍵上傳整場比賽資料夾**」一次選完，系統會依檔名自動分類（`ball` 與 `ball-mask` 都是 `{Score}.npy`，靠資料夾名稱有沒有 `mask` 區分）；資料夾裡缺的類別，再用各類別的按鈕個別補傳。也可以**分類別**各選一個資料夾上傳，這時每一類放在哪個資料夾都可以；但下面標出的資料夾層級（Set 資料夾、`rally*/view*/v3`、比賽名稱資料夾）會被用來配對，必須保留。
 
 ### 檔案總覽
 
@@ -150,7 +150,7 @@ docker compose down
 
 ```text
 241224_1/
-├─ cameras/                        # 相機參數（必要）
+├─ cameras/                        # 相機參數（選用，不傳就用預設值）
 │  ├─ Cam_0_intrinsic.npy
 │  ├─ Cam_0_extrinsic.npy
 │  └─ ...
@@ -180,7 +180,7 @@ docker compose down
 
 | 類別 | 是否必要 | 檔名規則 | 用什麼對應 |
 | --- | --- | --- | --- |
-| 相機參數 | 必要 | `Cam_{n}_intrinsic.npy`、`Cam_{n}_extrinsic.npy` | `n` = 相機編號 = 影片 `n.mp4` |
+| 相機參數 | 選用（不傳就用 `backend/app/default_cameras/` 的 Cam 0–9 預設值） | `Cam_{n}_intrinsic.npy`、`Cam_{n}_extrinsic.npy` | `n` = 相機編號 = 影片 `n.mp4` |
 | Rally 標註 | 必要 | `RallySeg.csv` | 每一列的 `Score` 是整份資料的 rally 鍵值 |
 | 擊球標註 | 選用 | `shot_annotated.csv` | 與同一個 Set 資料夾的 `RallySeg.csv` 配對；`Rally` 欄 = `Score` |
 | 球軌跡 | 選用 | `{Score}.npy` | 檔名 = `Score` |

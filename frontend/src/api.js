@@ -63,12 +63,13 @@ function uploadForm(path, formData, onProgress) {
     xhr.send(formData);
   });
 }
-function appendFiles(formData, files) {
-  Array.from(files || []).forEach(file => {
+function appendFiles(formData, files, relativePaths = null) {
+  Array.from(files || []).forEach((file, index) => {
     formData.append('files', file);
     const name = file.name;
     const match = /^match\d+_(\d+)_\d+_\d+_view(\d+)(?:_calib)?_ball\.csv$/i.exec(name);
-    const path = file.webkitRelativePath || (match ? `rally${match[1]}/view${match[2]}/v3/${name}` : name);
+    // 一鍵上傳會傳入去掉最外層資料夾的路徑，讓之後分類補傳的路徑能對上同一筆檔案。
+    const path = relativePaths?.[index] || file.webkitRelativePath || (match ? `rally${match[1]}/view${match[2]}/v3/${name}` : name);
     formData.append('relative_paths', path);
   });
 }
@@ -208,9 +209,9 @@ export const api = {
     method: 'POST'
   }),
   getDatasetUploadSession: token => request(`/datasets/upload-sessions/${encodeURIComponent(token)}`),
-  uploadDatasetCategory: (token, category, files, onProgress) => {
+  uploadDatasetCategory: (token, category, files, onProgress, relativePaths = null) => {
     const formData = new FormData();
-    appendFiles(formData, files);
+    appendFiles(formData, files, relativePaths);
     return uploadForm(`/datasets/upload-sessions/${encodeURIComponent(token)}/categories/${encodeURIComponent(category)}`, formData, onProgress);
   },
   clearDatasetCategory: (token, category) => request(`/datasets/upload-sessions/${encodeURIComponent(token)}/categories/${encodeURIComponent(category)}`, {

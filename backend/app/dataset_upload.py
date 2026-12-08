@@ -26,6 +26,7 @@ from .dataset_cameras import (
     CAMERA_PATTERN, DEFAULT_COURT_TRANSFORM, ALLOWED_COORDINATE_MODES,
     camera_record_map, load_intrinsic, load_extrinsic, inspect_cameras,
     camera_pose, court_transform, camera_setting, load_cameras,
+    default_camera_files, uses_default_cameras,
 )
 from .models import BallPosition2D, BallTraj, Hit, Match, Rally
 from .players import (
@@ -765,6 +766,42 @@ async def store_uploaded_files(
         base,
         manifest,
     )
+
+
+def materialize_default_cameras(
+    base: Path,
+    manifest: dict,
+) -> bool:
+    """沒上傳相機參數時，把預設檔複製進工作階段，讓匯入與原檔封存都和上傳的一樣處理。
+
+    只改記憶體中的 manifest、不存檔：建立失敗時工作階段仍顯示「使用預設值」，
+    使用者之後上傳自己的相機參數也不會和預設檔混在一起。
+    """
+    if not uses_default_cameras(manifest):
+        return False
+
+    records = manifest["categories"]["cameras"]
+    target_dir = category_dir(base, "cameras")
+
+    for order, source in enumerate(default_camera_files()):
+        destination = target_dir / f"{order:05d}_default_{source.name}"
+        shutil.copyfile(source, destination)
+        relative_path = f"cameras/{source.name}"
+        records.append(
+            {
+                "id": uuid.uuid4().hex,
+                "order": order,
+                "original_name": source.name,
+                "relative_path": relative_path,
+                "original_relative_path": relative_path,
+                "stored_path": str(destination.relative_to(base)).replace("\\", "/"),
+                "size": destination.stat().st_size,
+                "uploaded_at": time.time(),
+                "default": True,
+            }
+        )
+
+    return bool(records)
 
 
 # -----------------------------------------------------------------------------
