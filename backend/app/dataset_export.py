@@ -1,4 +1,4 @@
-"""匯出與匯入相同的來源檔案格式；2D 只覆寫實際修正過的格子。"""
+"""匯出與匯入相同的來源檔案格式；2D、3D 可選原始或標註後的版本。"""
 
 from __future__ import annotations
 
@@ -14,12 +14,20 @@ from fastapi.background import BackgroundTasks
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from .dataset_annotated import (
+    annotated_3d, changed_2d_labels, changed_frames_csv, repaired_2d_labels,
+)
 from .dataset_originals import checked_original_file, source_records, rows_fingerprint
 from .dataset_upload import BALL_2D_FILENAME_PATTERN, CATEGORY_NAMES
 from .db import get_db
-from .models import BallPosition2DCorrection, BallPosition2D, Match, Rally
+from .models import BallPosition2D, BallTraj, Match, Rally
 
 router = APIRouter()
+
+ORIGINAL, ANNOTATED = 'original', 'annotated'
+# 可選版本的資料 → 對應的上傳類別；3D 補點會改到 mask，所以兩個一起匯出。
+VERSIONED = {'ball-2d': ('ball-2d',), 'ball-3d': ('ball', 'ball-mask')}
+PLAIN_CATEGORIES = ('cameras', 'rally-data', 'human-racket')
 
 
 def _coordinate(number):
@@ -84,10 +92,22 @@ def _csv_with_2d_corrections(raw, relative_path, changes):
     return output.getvalue().encode(encoding)
 
 
-def _all_2d_corrections(db, match_id):
-    return {(int(item.camera_index), int(item.frame)): item for item in
-            db.query(BallPosition2DCorrection).filter(
-                BallPosition2DCorrection.match_id == match_id).all()}
+def _parse_selection(categories):
+    """'ball-2d:original,ball-3d:annotated,cameras' → ({'ball-2d': {...}, 'ball-3d': {...}}, [...])"""
+    versions = {name: set() for name in VERSIONED}
+    plain = []
+    items = [item.strip() for item in categories.split(',')]
+    for item in items:
+        name, _, version = item.partition(':')
+        if name in VERSIONED and version in (ORIGINAL, ANNOTATED):
+            versions[name].add(version)
+        elif item in PLAIN_CATEGORIES:
+            plain.append(item)
+        else:
+            raise HTTPException(400, detail='匯出類別無效或重複')
+    if len(items) != len(set(items)):
+        raise HTTPException(400, detail='匯出類別無效或重複')
+    return versions, plain
 
 
 def _require_originals(match_id, selected):
@@ -120,6 +140,90 @@ def export_sources_status(match_id: int, db: Session = Depends(get_db)):
     return {'has_originals': records is not None, 'counts': counts}
 
 
+def _check_2d_source_version(db, match_id, item, repairs):
+    """重傳過的 CSV 記有資料庫指紋；除了 2D 修復，資料庫不該和來源檔不同。"""
+    expected = item.get('db_rows_sha256')
+    if not expected:
+        return
+    rel = item['relative_path']
+    match = BALL_2D_FILENAME_PATTERN.fullmatch(Path(rel).name)
+    if match is None:
+        raise HTTPException(409, detail=f'無法驗證來源版本：{rel}')
+    camera, start, end = (int(match[k]) for k in ('camera', 'start', 'end'))
+    rows = {int(row.frame): {'frame': row.frame, 'visibility': row.visibility, 'x': row.x, 'y': row.y}
+            for row in db.query(BallPosition2D).filter(
+                BallPosition2D.match_id == match_id,
+                BallPosition2D.camera_index == camera,
+                BallPosition2D.frame >= start,
+                BallPosition2D.frame < end,
+            )}
+    if rows_fingerprint(rows.values()) == expected:
+        return
+    for (cam, frame), repair in repairs.items():
+        if cam != camera or not start <= frame < end:
+            continue
+        if repair.before is None:
+            rows.pop(frame, None)
+        else:
+            rows[frame] = {'frame': frame, 'visibility': repair.before.visibility,
+                           'x': repair.before.x, 'y': repair.before.y}
+    if rows_fingerprint(rows.values()) != expected:
+        raise HTTPException(409, detail=(
+            f'{rel} 的資料庫原始標註與來源 CSV 版本不一致，已停止匯出，'
+            '請檢查 Update Dataset 的重傳紀錄。'))
+
+
+def _new_2d_files(changes, records, rallies, match_id):
+    """人工在原本沒有 2D CSV 的相機補上球點，建立格式相同的新 CSV：{相對路徑: 內容}。
+
+    已存在對應 CSV、卻有不屬於其影格範圍的修改，仍報錯避免重複配對。
+    """
+    covered = set()
+    existing_pairs = set()
+    raw_match_number = None
+    source_prefix = ''
+    for entry in records:
+        rel = entry['relative_path']
+        p = BALL_2D_FILENAME_PATTERN.fullmatch(Path(rel).name)
+        if p is None:
+            continue
+        if raw_match_number is None:
+            raw_match_number = p['match']
+            marker = f'rally{p["rally"]}/view'
+            cut = rel.lower().find(marker.lower())
+            source_prefix = rel[:cut] if cut >= 0 else ''
+        cam, start, end = (int(p[key]) for key in ('camera', 'start', 'end'))
+        existing_pairs.add((int(p['rally']), cam))
+        covered.update((c, frame) for c, frame in changes if c == cam and start <= frame < end)
+
+    added = defaultdict(list)
+    for camera, frame in sorted(set(changes) - covered):
+        rally = next((r for r in rallies
+                      if int(r.start_frame) <= frame < int(r.end_frame)), None)
+        if rally is None or (int(rally.rally_index), camera) in existing_pairs:
+            raise HTTPException(409, detail=(
+                f'Cam {camera} Frame {frame} 的 2D 修正找不到適合的來源檔影格範圍。'
+                '請在 Update Dataset 補傳對應 CSV，避免匯出錯誤位置。'))
+        added[(int(rally.rally_index), int(rally.start_frame),
+               int(rally.end_frame), camera)].append(frame)
+
+    files = {}
+    for (rally_index, start, end, camera), frames in added.items():
+        number = raw_match_number or str(match_id)
+        name = (f'{source_prefix}rally{rally_index}/view{camera}/v3/'
+                f'match{number}_{rally_index}_{start}_{end}_view{camera}_ball.csv')
+        data = io.StringIO(newline='')
+        writer = csv.writer(data, lineterminator='\n')
+        writer.writerow(['Frame', 'Visibility', 'X', 'Y'])
+        for frame in frames:
+            point = changes[(camera, frame)]
+            writer.writerow([frame - start, point.visibility,
+                             _coordinate(point.x) if point.visibility else '0',
+                             _coordinate(point.y) if point.visibility else '0'])
+        files[name] = data.getvalue().encode('utf-8')
+    return files
+
+
 @router.get('/matches/{match_id}/dataset-export')
 def export_dataset_categories(
     match_id: int,
@@ -127,127 +231,93 @@ def export_dataset_categories(
     categories: str = Query(..., min_length=1),
     db: Session = Depends(get_db),
 ):
-    selected = [item.strip() for item in categories.split(',')]
-    if (not selected or any(key not in CATEGORY_NAMES for key in selected) or
-            len(selected) != len(set(selected))):
-        raise HTTPException(400, detail='匯出類別無效或重複')
+    versions, plain = _parse_selection(categories)
     if db.get(Match, match_id) is None:
         raise HTTPException(404, detail='找不到資料集')
 
-    grouped = _require_originals(match_id, selected)
+    want_2d, want_3d = versions['ball-2d'], versions['ball-3d']
+    required = list(plain)
+    if want_2d:
+        required.append('ball-2d')
+    # 沒上傳過 3D、但在系統裡補出 3D 點的資料集，仍可匯出標註後的 3D。
+    has_points = db.query(BallTraj.id).filter(BallTraj.match_id == match_id).first() is not None
+    if ORIGINAL in want_3d or (want_3d and not has_points):
+        required.append('ball')
+    grouped = _require_originals(match_id, required)
+
+    rallies = db.query(Rally).filter(Rally.match_id == match_id).all()
     # 先確認整份匯出需要的檔案都存在，避免下載出只有一半內容的 ZIP。
-    originals = []
+    sources = {}
+
+    def source_files(category):
+        if category not in sources:
+            sources[category] = [(item['relative_path'], checked_original_file(match_id, item))
+                                 for item in grouped[category]]
+        return sources[category]
+
+    # ZIP 內路徑 → 原始檔路徑，或改過的內容（bytes）
+    contents = {}
     names = set()
-    for category in selected:
-        for item in grouped[category]:
-            source = checked_original_file(match_id, item)
-            rel = item['relative_path']
-            expected = item.get('db_rows_sha256')
-            if category == 'ball-2d' and expected:
-                match = BALL_2D_FILENAME_PATTERN.fullmatch(Path(rel).name)
-                if match is None:
-                    raise HTTPException(409, detail=f'無法驗證來源版本：{rel}')
-                camera, start, end = (int(match[k]) for k in ('camera', 'start', 'end'))
-                rows = db.query(BallPosition2D).filter(
-                    BallPosition2D.match_id == match_id,
-                    BallPosition2D.camera_index == camera,
-                    BallPosition2D.frame >= start,
-                    BallPosition2D.frame < end,
-                ).all()
-                actual = rows_fingerprint([{
-                    'frame': row.frame, 'visibility': row.visibility,
-                    'x': row.x, 'y': row.y,
-                } for row in rows])
-                if actual != expected:
-                    raise HTTPException(409, detail=(
-                        f'{rel} 的資料庫原始標註與來源 CSV 版本不一致，已停止匯出，'
-                        '請檢查 Update Dataset 的重傳紀錄。'))
-            zip_name = f'{category}/{rel}'
-            if zip_name.casefold() in names:
-                raise HTTPException(409, detail=f'原始檔案重複：{zip_name}')
-            names.add(zip_name.casefold())
-            originals.append((category, rel, source, zip_name))
 
-    changes = _all_2d_corrections(db, match_id) if 'ball-2d' in selected else {}
-    covered = set()
-    for category, rel, _, _ in originals:
-        if category == 'ball-2d':
-            match = BALL_2D_FILENAME_PATTERN.fullmatch(Path(rel).name)
-            if match:
-                cam, start, end = (int(match[key]) for key in ('camera', 'start', 'end'))
-                covered.update((cam, frame) for c, frame in changes if c == cam and start <= frame < end)
-    # 若人工在原本沒有 2D CSV 的相機補上球點，建立格式相同的新 CSV。
-    # 已存在對應 CSV、卻有不屬於其影格範圍的修正，仍報錯避免重複配對。
-    added = defaultdict(list)
-    missing_corrections = set(changes) - covered
-    if missing_corrections:
-        rallies = db.query(Rally).filter(Rally.match_id == match_id).all()
-        raw_match_number = None
-        source_prefix = ''
-        existing_pairs = set()
-        for category, rel, _, _ in originals:
-            if category != 'ball-2d':
-                continue
-            p = BALL_2D_FILENAME_PATTERN.fullmatch(Path(rel).name)
-            if p is None:
-                continue
-            if raw_match_number is None:
-                raw_match_number = p['match']
-                marker = f'rally{p["rally"]}/view'
-                cut = rel.lower().find(marker.lower())
-                source_prefix = rel[:cut] if cut >= 0 else ''
-            existing_pairs.add((int(p['rally']), int(p['camera'])))
+    def add(zip_name, value):
+        if zip_name.casefold() in names:
+            raise HTTPException(409, detail=f'原始檔案重複：{zip_name}')
+        names.add(zip_name.casefold())
+        contents[zip_name] = value
 
-        for camera, frame in sorted(missing_corrections):
-            rally = next((r for r in rallies
-                          if int(r.start_frame) <= frame < int(r.end_frame)), None)
-            if rally is None or (int(rally.rally_index), camera) in existing_pairs:
-                raise HTTPException(409, detail=(
-                    f'Cam {camera} Frame {frame} 的 2D 修正找不到適合的來源檔影格範圍。'
-                    '請在 Update Dataset 補傳對應 CSV，避免匯出錯誤位置。'))
-            added[(int(rally.rally_index), int(rally.start_frame),
-                   int(rally.end_frame), camera)].append(frame)
+    def add_version(version, category, replaced):
+        """放入一個類別的全部原檔，replaced 裡有的改用新內容，多出來的也一併放入。"""
+        for rel, path in source_files(category):
+            add(f'{version}/{category}/{rel}', replaced.pop(rel, path))
+        for rel, value in replaced.items():
+            add(f'{version}/{category}/{rel}', value)
 
-        for (rally_index, start, end, camera), frames in added.items():
-            number = raw_match_number or str(match_id)
-            name = (f'{source_prefix}rally{rally_index}/view{camera}/v3/'
-                    f'match{number}_{rally_index}_{start}_{end}_view{camera}_ball.csv')
-            zipname = f'ball-2d/{name}'
-            if zipname.casefold() in names:
-                raise HTTPException(409, detail=f'輸出檔名衝突：{zipname}')
-            names.add(zipname.casefold())
-            data = io.StringIO(newline='')
-            writer = csv.writer(data, lineterminator='\n')
-            writer.writerow(['Frame', 'Visibility', 'X', 'Y'])
-            for frame in frames:
-                point = changes[(camera, frame)]
-                writer.writerow([frame - start, point.visibility,
-                                 _coordinate(point.x) if point.visibility else '0',
-                                 _coordinate(point.y) if point.visibility else '0'])
-            added[(rally_index, start, end, camera)] = (zipname, data.getvalue().encode('utf-8'))
+    changes_2d, changes_3d = {}, []
+    for name, chosen in versions.items():
+        if ORIGINAL in chosen:
+            for category in VERSIONED[name]:
+                add_version(ORIGINAL, category, {})
+    if ANNOTATED in want_2d:
+        repairs = repaired_2d_labels(db, match_id)
+        for item in grouped['ball-2d']:
+            _check_2d_source_version(db, match_id, item, repairs)
+        changes_2d = changed_2d_labels(db, match_id, repairs)
+        replaced = _new_2d_files(changes_2d, grouped['ball-2d'], rallies, match_id)
+        for rel, path in source_files('ball-2d') if changes_2d else []:
+            raw = path.read_bytes()
+            modified = _csv_with_2d_corrections(raw, rel, changes_2d)
+            if modified != raw:
+                replaced[rel] = modified
+        add_version(ANNOTATED, 'ball-2d', replaced)
+    if ANNOTATED in want_3d:
+        files, changes_3d = annotated_3d(db, match_id, rallies,
+                                         source_files('ball'), source_files('ball-mask'))
+        for category in VERSIONED['ball-3d']:
+            add_version(ANNOTATED, category, {rel: data for (key, rel), data in files.items()
+                                              if key == category})
+    if ANNOTATED in want_2d | want_3d:
+        add('changed_frames.csv', changed_frames_csv(rallies, changes_2d, changes_3d))
 
-    file = tempfile.NamedTemporaryFile(prefix='badminton_exact_export_', suffix='.zip', delete=False)
+    # 其他原檔每個版本資料夾都放一份，解壓後任一個資料夾都能直接再上傳。
+    for version in sorted(want_2d | want_3d) or [ORIGINAL]:
+        for category in plain:
+            add_version(version, category, {})
+
+    file = tempfile.NamedTemporaryFile(prefix='badminton_export_', suffix='.zip', delete=False)
     filename = file.name
     file.close()
     try:
         with zipfile.ZipFile(filename, 'w', zipfile.ZIP_DEFLATED, compresslevel=5,
                              allowZip64=True) as archive:
-            for category, rel, path, zip_name in originals:
-                if category == 'ball-2d' and changes:
-                    original_bytes = path.read_bytes()
-                    modified = _csv_with_2d_corrections(original_bytes, rel, changes)
-                    if modified == original_bytes:
-                        archive.write(path, zip_name)
-                    else:
-                        archive.writestr(zip_name, modified)
+            for zip_name, value in contents.items():
+                if isinstance(value, bytes):
+                    archive.writestr(zip_name, value)
                 else:
-                    archive.write(path, zip_name)
-            for zipname, data in added.values():
-                archive.writestr(zipname, data)
+                    archive.write(value, zip_name)
     except Exception:
         Path(filename).unlink(missing_ok=True)
         raise
     background_tasks.add_task(Path(filename).unlink, missing_ok=True)
     return FileResponse(filename, media_type='application/zip',
-                        filename=f'badminton_dataset_{match_id}_same_as_input.zip',
+                        filename=f'badminton_dataset_{match_id}.zip',
                         background=background_tasks)

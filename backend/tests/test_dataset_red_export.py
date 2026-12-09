@@ -82,7 +82,7 @@ class RedDatasetAndExportTest(unittest.TestCase):
         repair_all_red_dataset(self.mid, self.db)
         with self.assertRaises(HTTPException) as context:
             export_dataset_categories(self.mid, BackgroundTasks(),
-                                      categories='ball-2d,cameras', db=self.db)
+                                      categories='ball-2d:annotated,cameras', db=self.db)
         self.assertEqual(context.exception.status_code, 409)
         self.assertIn('原始', context.exception.detail)
 
