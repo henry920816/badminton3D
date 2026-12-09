@@ -210,6 +210,8 @@ docker compose down
 - `Cam_{n}_extrinsic.npy`：外參，`(3, 4)` 的 `[R | t]`。
 - 每個相機的 intrinsic 和 extrinsic 必須成對。也接受 `cam0_intrinsic.npy`、`0_intrinsic.npy` 這類寫法。
 - 相機編號 `n` 必須和影片檔名 `n.mp4`、2D 標註的 `view{n}` 一致。
+- 預設相機參數對應 [scripts/convert_videos.py](scripts/convert_videos.py) 轉出來、球場線拉直的影片（畸變係數都是 0），影片區要放這版影片，尤其是 3、4 號魚眼鏡頭。
+- 選用的 `Cam_{n}_labelframe.npy`（`(2, 9)`）：這台相機的 2D 標註是在另一種拉直方式的畫面上做的。第一列是標註畫面的拉直參數，第二列是原始鏡頭標定，見 [backend/app/label_frame.py](backend/app/label_frame.py)。系統匯入 2D 時把座標換到影片畫面，匯出時換回標註座標，原始 CSV 不用改。預設的 3、4 號有這個檔，詳見 [`docs/相機參數與2D標註座標換算_20261209.md`](docs/相機參數與2D標註座標換算_20261209.md)。
 - 可以用 [scripts/read_camera.py](scripts/read_camera.py) 印出內容確認（預設讀 `cameras/` 資料夾）。
 
 ### 2. Rally 切分 `RallySeg.csv`

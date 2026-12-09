@@ -17,6 +17,7 @@ import numpy as np
 from fastapi import HTTPException
 
 from .dataset_originals import safe_path
+from .label_frame import LabelFrameError, convert_rows
 from .models import BallPosition2D, BallPosition2DCorrection, BallTraj, TrajectoryRepairHistory
 
 REPAIR_SOURCE = 'manual_2d'  # legacy_traj_repairs 的「2D 修復」
@@ -111,6 +112,27 @@ def changed_2d_labels(db, match_id, repairs):
         changes[key] = Change2D(label.visibility, label.x, label.y, before, '2D 修正')
     return {key: change for key, change in changes.items()
             if not _same_label(change.before, Label2D(change.visibility, change.x, change.y))}
+
+
+def changes_in_label_frame(cameras_by_index, changes):
+    """資料庫存系統畫面座標；匯出前把改前、改後都換算回 2D 標註座標 (見 label_frame.py)。"""
+    def convert(camera, frame, label):
+        if label is None:
+            return None
+        row, = convert_rows(cameras_by_index.get(camera), [{
+            'frame': frame, 'visibility': label.visibility, 'x': label.x, 'y': label.y,
+        }], to='label')
+        return Label2D(label.visibility, row['x'], row['y'])
+
+    result = {}
+    for (camera, frame), change in changes.items():
+        try:
+            after = convert(camera, frame, change)
+            before = convert(camera, frame, change.before)
+        except LabelFrameError as exc:
+            raise HTTPException(409, detail=f'{exc}，請把這一格的 2D 修正移到畫面內再匯出') from exc
+        result[camera, frame] = Change2D(after.visibility, after.x, after.y, before, change.source)
+    return result
 
 
 # -----------------------------------------------------------------------------

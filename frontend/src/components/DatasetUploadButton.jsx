@@ -22,7 +22,7 @@ const DEFAULT_SETTINGS = {
 const CATEGORY_CONFIG = {
   cameras: {
     title: '相機參數',
-    description: '選擇相機參數資料夾。系統會自動讀取其中的 Cam_*_intrinsic.npy 與 Cam_*_extrinsic.npy；不上傳時使用預設相機參數',
+    description: '選擇相機參數資料夾。系統會自動讀取其中的 Cam_*_intrinsic.npy 與 Cam_*_extrinsic.npy（以及選用的 Cam_*_labelframe.npy）；不上傳時使用預設相機參數',
     buttonText: '選擇相機參數資料夾',
     accept: '.npy,application/octet-stream',
     required: true
@@ -63,7 +63,7 @@ const CATEGORY_CONFIG = {
     required: false
   }
 };
-const CAMERA_FILE_PATTERN = /^(?:cam(?:era)?[_-]?)?\d+[_-](intrinsic|extrinsic)\.npy$/i;
+const CAMERA_FILE_PATTERN = /^(?:cam(?:era)?[_-]?)?\d+[_-](intrinsic|extrinsic|labelframe)\.npy$/i;
 const BALL_2D_FILE_PATTERN = /^match\d+_\d+_\d+_\d+_view\d+(?:_calib)?_ball\.csv$/i;
 const UPLOAD_BATCH_MAX_FILES = 100;
 const UPLOAD_BATCH_MAX_BYTES = 64 * 1024 * 1024;

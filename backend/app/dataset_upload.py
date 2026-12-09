@@ -28,6 +28,7 @@ from .dataset_cameras import (
     camera_pose, court_transform, camera_setting, load_cameras,
     default_camera_files, uses_default_cameras,
 )
+from .label_frame import convert_rows
 from .models import BallPosition2D, BallTraj, Hit, Match, Rally
 from .players import (
     apply_match_gender,
@@ -2027,7 +2028,14 @@ def import_ball_2d_rows(
     match_id: int,
     base: Path,
     manifest: dict,
+    cameras: list[dict] | None = None,
 ) -> tuple[int, int]:
+    """匯入 2D 標註。相機有 labelFrame 時換算成系統畫面座標 (見 label_frame.py)。"""
+    cameras_by_index = {
+        int(camera["index"]): camera
+        for camera in cameras or []
+        if isinstance(camera, dict) and camera.get("index") is not None
+    }
     pending_rows: list[dict] = []
     point_count = 0
     visible_count = 0
@@ -2059,8 +2067,9 @@ def import_ball_2d_rows(
                 or "2D 羽球位置資料無法解析"
             )
 
-        for row in frame.itertuples(index=False):
-            pending_rows.append(
+        rows = convert_rows(
+            cameras_by_index.get(metadata["camera"]),
+            [
                 {
                     "match_id": match_id,
                     "camera_index": metadata["camera"],
@@ -2069,10 +2078,16 @@ def import_ball_2d_rows(
                     "x": float(row.x),
                     "y": float(row.y),
                 }
-            )
+                for row in frame.itertuples(index=False)
+            ],
+            to="display",
+        )
+
+        for row in rows:
+            pending_rows.append(row)
             point_count += 1
             visible_count += int(
-                row.visibility == 1
+                row["visibility"] == 1
             )
 
             if len(pending_rows) >= 5000:
@@ -2262,6 +2277,7 @@ def import_dataset_from_session(
         match.id,
         base,
         manifest,
+        cameras,
     )
 
     warnings: list[str] = []

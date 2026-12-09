@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from .dataset_upload import BALL_2D_FILENAME_PATTERN, read_ball_2d_record
 from .db import get_db
+from .label_frame import LabelFrameError, convert_rows
 from .dataset_originals import StagedSourceReplacement, rows_fingerprint, _source_key, safe_path
 from .models import (BallPosition2D, BallPosition2DCorrection,
                      TrajectoryRepairHistory, Match, Rally)
@@ -80,6 +81,11 @@ async def parse_files(files, rallies, cameras, relative_paths=None):
                 'visibility': int(row.visibility),
                 'x': float(row.x), 'y': float(row.y),
             } for row in data.itertuples(index=False)]
+            # 標註座標 → 系統畫面座標 (見 label_frame.py)；資料庫和指紋都用換算後的值。
+            try:
+                rows = convert_rows(cameras[meta['camera']], rows, to='display')
+            except LabelFrameError as exc:
+                raise HTTPException(400, detail=f'{name}：{exc}') from exc
             rel = (relative_paths[index] if relative_paths else
                    f'rally{meta["rally"]}/view{meta["camera"]}/v3/{name}')
             rel = safe_path(rel)

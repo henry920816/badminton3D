@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 from app.dataset_cameras import default_camera_files, inspect_cameras, load_cameras
 from app.dataset_originals import safe_path
 from app.dataset_upload import default_manifest, materialize_default_cameras
@@ -37,10 +39,33 @@ class DefaultCamerasTest(unittest.TestCase):
         self.assertEqual([camera["index"] for camera in cameras], list(range(10)))
         self.assertEqual(len(cameras[0]["projection"]["extrinsic"]), 3)
 
+    def test_defaults_are_for_undistorted_videos(self):
+        # 影片區放的是球場線拉直後的影片，所以預設內參不帶畸變係數。
+        for camera in load_cameras(self.base, self.manifest, {}, 50.0):
+            self.assertEqual(camera["projection"]["intrinsic"][4:], [0.0] * 5, camera["id"])
+
+    def test_fisheye_defaults_show_whole_court(self):
+        # 3、4 號拉直後整個球場都在畫面內；world 的地板在 y = 0.5。
+        cameras = load_cameras(self.base, self.manifest, {}, 50.0)
+        corners = np.array([[x, 0.5, z, 1.0] for x in (-3.05, 3.05) for z in (-6.7, 6.7)])
+        for index in (3, 4):
+            projection = cameras[index]["projection"]
+            fx, fy, cx, cy = projection["intrinsic"][:4]
+            x, y, depth = np.array(projection["extrinsic"]) @ corners.T
+            self.assertTrue((depth > 0).all())
+            u, v = fx * x / depth + cx, fy * y / depth + cy
+            self.assertTrue(((u >= 0) & (u < projection["imageWidth"])).all(), (index, u))
+            self.assertTrue(((v >= 0) & (v < projection["imageHeight"])).all(), (index, v))
+
+    def test_only_fisheye_defaults_convert_2d_labels(self):
+        # 3、4 號的 2D 標註是在另一種拉直方式的畫面上做的，匯入、匯出時要換算座標。
+        for camera in load_cameras(self.base, self.manifest, {}, 50.0):
+            self.assertEqual("labelFrame" in camera["projection"], camera["index"] in (3, 4), camera["id"])
+
     def test_materialize_copies_defaults_into_session(self):
         self.assertTrue(materialize_default_cameras(self.base, self.manifest))
         records = self.manifest["categories"]["cameras"]
-        self.assertEqual(len(records), 20)
+        self.assertEqual(len(records), 22)  # 20 個內外參 + 3、4 號的 labelframe
         for record in records:
             self.assertTrue((self.base / record["stored_path"]).is_file())
             self.assertEqual(safe_path(record["relative_path"]), record["relative_path"])

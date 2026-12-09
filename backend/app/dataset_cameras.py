@@ -16,7 +16,7 @@ from .dataset_helpers import (
 )
 
 CAMERA_PATTERN = re.compile(
-    r"^(?:cam(?:era)?[_-]?)?(\d+)[_-](intrinsic|extrinsic)\.npy$",
+    r"^(?:cam(?:era)?[_-]?)?(\d+)[_-](intrinsic|extrinsic|labelframe)\.npy$",
     re.IGNORECASE,
 )
 
@@ -207,6 +207,26 @@ def load_extrinsic(
     return value
 
 
+def load_label_frame(
+    path: Path,
+    camera_id: str,
+) -> dict:
+    """Cam_n_labelframe.npy：(2, 9)，第一列是 2D 標註畫面的拉直方式，第二列是原始鏡頭標定。
+
+    見 label_frame.py。這個檔是選用的，只有標註畫面跟影片不同的相機才需要。
+    """
+    try:
+        raw = np.load(path, allow_pickle=False)
+    except Exception as exc:
+        raise ValueError(f"{camera_id} labelframe 無法載入：{exc}") from exc
+    if not np.issubdtype(raw.dtype, np.number) or raw.shape != (2, 9):
+        raise ValueError(f"{camera_id} labelframe 必須是 (2, 9) 的數字陣列，實際 shape {list(raw.shape)}")
+    value = np.asarray(raw, dtype=np.float64)
+    if not np.isfinite(value).all() or (value[:, :2] <= 0).any():
+        raise ValueError(f"{camera_id} labelframe 焦距無效")
+    return {"lens": value[0].tolist(), "rawLens": value[1].tolist()}
+
+
 def inspect_cameras(
     base: Path,
     manifest: dict,
@@ -305,6 +325,12 @@ def inspect_cameras(
                     camera_id,
                 )
 
+            except Exception as exc:
+                item_errors.append(str(exc))
+
+        if "labelframe" in pair:
+            try:
+                load_label_frame(pair["labelframe"]["path"], camera_id)
             except Exception as exc:
                 item_errors.append(str(exc))
 
@@ -607,6 +633,10 @@ def load_cameras(
         )
 
         pose = camera_pose(extrinsic)
+        label_frame = (
+            load_label_frame(pair["labelframe"]["path"], f"cam{index}")
+            if "labelframe" in pair else None
+        )
 
         result.append(
             {
@@ -661,6 +691,7 @@ def load_cameras(
                         distortion,
                     ),
                     "courtWorldTransform": transform,
+                    **({"labelFrame": label_frame} if label_frame else {}),
                 },
             }
         )

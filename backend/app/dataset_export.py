@@ -15,12 +15,14 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from .dataset_annotated import (
-    annotated_3d, changed_2d_labels, changed_frames_csv, repaired_2d_labels,
+    annotated_3d, changed_2d_labels, changed_frames_csv, changes_in_label_frame,
+    repaired_2d_labels,
 )
 from .dataset_originals import checked_original_file, source_records, rows_fingerprint
 from .dataset_upload import BALL_2D_FILENAME_PATTERN, CATEGORY_NAMES
 from .db import get_db
 from .models import BallPosition2D, BallTraj, Match, Rally
+from .repair_geometry import cameras_by_index_for_match
 
 router = APIRouter()
 
@@ -232,7 +234,8 @@ def export_dataset_categories(
     db: Session = Depends(get_db),
 ):
     versions, plain = _parse_selection(categories)
-    if db.get(Match, match_id) is None:
+    match = db.get(Match, match_id)
+    if match is None:
         raise HTTPException(404, detail='找不到資料集')
 
     want_2d, want_3d = versions['ball-2d'], versions['ball-3d']
@@ -281,7 +284,9 @@ def export_dataset_categories(
         repairs = repaired_2d_labels(db, match_id)
         for item in grouped['ball-2d']:
             _check_2d_source_version(db, match_id, item, repairs)
-        changes_2d = changed_2d_labels(db, match_id, repairs)
+        # 匯出的檔案要跟原始檔同一個座標系
+        changes_2d = changes_in_label_frame(cameras_by_index_for_match(match),
+                                            changed_2d_labels(db, match_id, repairs))
         replaced = _new_2d_files(changes_2d, grouped['ball-2d'], rallies, match_id)
         for rel, path in source_files('ball-2d') if changes_2d else []:
             raw = path.read_bytes()
