@@ -26,7 +26,9 @@ from .dataset_cameras import (
     CAMERA_PATTERN, DEFAULT_COURT_TRANSFORM, ALLOWED_COORDINATE_MODES,
     camera_record_map, load_intrinsic, load_extrinsic, inspect_cameras,
     camera_pose, court_transform, camera_setting, load_cameras,
+    default_camera_files, uses_default_cameras,
 )
+from .label_frame import convert_rows
 from .models import BallPosition2D, BallTraj, Hit, Match, Rally
 from .players import (
     apply_match_gender,
@@ -765,6 +767,42 @@ async def store_uploaded_files(
         base,
         manifest,
     )
+
+
+def materialize_default_cameras(
+    base: Path,
+    manifest: dict,
+) -> bool:
+    """沒上傳相機參數時，把預設檔複製進工作階段，讓匯入與原檔封存都和上傳的一樣處理。
+
+    只改記憶體中的 manifest、不存檔：建立失敗時工作階段仍顯示「使用預設值」，
+    使用者之後上傳自己的相機參數也不會和預設檔混在一起。
+    """
+    if not uses_default_cameras(manifest):
+        return False
+
+    records = manifest["categories"]["cameras"]
+    target_dir = category_dir(base, "cameras")
+
+    for order, source in enumerate(default_camera_files()):
+        destination = target_dir / f"{order:05d}_default_{source.name}"
+        shutil.copyfile(source, destination)
+        relative_path = f"cameras/{source.name}"
+        records.append(
+            {
+                "id": uuid.uuid4().hex,
+                "order": order,
+                "original_name": source.name,
+                "relative_path": relative_path,
+                "original_relative_path": relative_path,
+                "stored_path": str(destination.relative_to(base)).replace("\\", "/"),
+                "size": destination.stat().st_size,
+                "uploaded_at": time.time(),
+                "default": True,
+            }
+        )
+
+    return bool(records)
 
 
 # -----------------------------------------------------------------------------
@@ -1990,7 +2028,14 @@ def import_ball_2d_rows(
     match_id: int,
     base: Path,
     manifest: dict,
+    cameras: list[dict] | None = None,
 ) -> tuple[int, int]:
+    """匯入 2D 標註。相機有 labelFrame 時換算成系統畫面座標 (見 label_frame.py)。"""
+    cameras_by_index = {
+        int(camera["index"]): camera
+        for camera in cameras or []
+        if isinstance(camera, dict) and camera.get("index") is not None
+    }
     pending_rows: list[dict] = []
     point_count = 0
     visible_count = 0
@@ -2022,8 +2067,9 @@ def import_ball_2d_rows(
                 or "2D 羽球位置資料無法解析"
             )
 
-        for row in frame.itertuples(index=False):
-            pending_rows.append(
+        rows = convert_rows(
+            cameras_by_index.get(metadata["camera"]),
+            [
                 {
                     "match_id": match_id,
                     "camera_index": metadata["camera"],
@@ -2032,10 +2078,16 @@ def import_ball_2d_rows(
                     "x": float(row.x),
                     "y": float(row.y),
                 }
-            )
+                for row in frame.itertuples(index=False)
+            ],
+            to="display",
+        )
+
+        for row in rows:
+            pending_rows.append(row)
             point_count += 1
             visible_count += int(
-                row.visibility == 1
+                row["visibility"] == 1
             )
 
             if len(pending_rows) >= 5000:
@@ -2225,6 +2277,7 @@ def import_dataset_from_session(
         match.id,
         base,
         manifest,
+        cameras,
     )
 
     warnings: list[str] = []

@@ -2,20 +2,36 @@ import React, { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { useAppStore } from '../store.js';
 
-// 分類名稱和「新增資料集」一致；匯出時可只選其中幾類。
-const CATEGORIES = [
-  ['cameras', '相機參數', '原始 .npy；保持上傳檔名與矩陣格式。'],
-  ['rally-data', 'Rally 與擊球標註', '原始 CSV；保留欄位、順序及檔名。'],
-  ['ball', '球軌跡', '原始 .npy；不再用資料庫重建代替。'],
-  ['ball-mask', '球軌跡 Mask', '原始 .npy；保留完整 Mask。'],
-  ['ball-2d', '2D 羽球位置', '沿用原始 CSV 路徑、欄位，套入已儲存的 2D 修正。'],
-  ['human-racket', '人體與球拍重建', '原始 .pth／.npz／gender.csv，格式不轉換。'],
+// 球資料可分別選原始、標註後；3D 的 mask 會跟著球軌跡一起匯出。
+const BALL_DATA = [
+  ['ball-2d', '2D 羽球位置', 'CSV；標註後包含 2D 修正與 2D 修復。', ['ball-2d']],
+  ['ball-3d', '3D 球軌跡', 'NPY（含 Mask）；標註後就是 3D 畫面上目前的軌跡。', ['ball', 'ball-mask']],
 ];
+const VERSIONS = [
+  ['original', '原始'],
+  ['annotated', '標註後'],
+];
+// 其他類別沒有標註版本，直接匯出上傳的原檔。
+const OTHER_CATEGORIES = [
+  ['cameras', '相機參數', '原始 .npy'],
+  ['rally-data', 'Rally 與擊球標註', '原始 CSV，不含系統裡改過的擊球標註'],
+  ['human-racket', '人體與球拍重建', '原始 .pth／.npz／gender.csv'],
+];
+const ALL_CHOICES = [
+  ...BALL_DATA.flatMap(([key]) => VERSIONS.map(([version]) => `${key}:${version}`)),
+  ...OTHER_CATEGORIES.map(([key]) => key),
+];
+
+function SourceCount({ sources, keys }) {
+  if (!sources) return null;
+  const count = keys.reduce((sum, key) => sum + (sources.counts?.[key] || 0), 0);
+  return <span className={`ml-1 text-[11px] ${count ? 'text-emerald-400' : 'text-amber-400'}`}>（原始檔 {count} 個）</span>;
+}
 
 export default function DatasetExportButton() {
   const matchId = useAppStore(state => state.matchId);
   const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState(['ball-2d']);
+  const [selected, setSelected] = useState(['ball-2d:annotated', 'ball-3d:annotated']);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sources, setSources] = useState(null);
@@ -51,7 +67,7 @@ export default function DatasetExportButton() {
       const blobUrl = URL.createObjectURL(content);
       const anchor = document.createElement('a');
       anchor.href = blobUrl;
-      anchor.download = `badminton_dataset_${matchId}_same_as_input.zip`;
+      anchor.download = `badminton_dataset_${matchId}.zip`;
       document.body.append(anchor);
       anchor.click();
       anchor.remove();
@@ -75,12 +91,12 @@ export default function DatasetExportButton() {
         <div className="flex justify-between gap-3">
           <div>
             <h2 className="font-semibold">匯出 Dataset</h2>
-            <p className="mt-1 text-xs text-zinc-400">勾選要匯出的資料類型。沿用原始上傳檔的名稱、格式與欄位；2D 會套用已儲存的修正。</p>
+            <p className="mt-1 text-xs text-zinc-400">2D、3D 可以分別選原始或標註後，也可以都選。檔名、格式與欄位和上傳時相同。</p>
           </div>
           <button disabled={busy} type="button" onClick={() => setOpen(false)}>✕</button>
         </div>
         <div className="mt-4 flex gap-2 text-xs">
-          <button type="button" disabled={busy} onClick={() => setSelected(CATEGORIES.map(row => row[0]))}
+          <button type="button" disabled={busy} onClick={() => setSelected(ALL_CHOICES)}
             className="rounded border border-zinc-700 px-2 py-1">全選</button>
           <button type="button" disabled={busy} onClick={() => setSelected([])}
             className="rounded border border-zinc-700 px-2 py-1">清除選取</button>
@@ -88,31 +104,45 @@ export default function DatasetExportButton() {
         {sources && !sources.has_originals && <p className="mt-3 rounded border border-amber-700 bg-amber-950/30 p-2 text-xs text-amber-300">
           這份資料集匯入時沒有保存原始檔。請到 Update Dataset 補傳原始檔，否則無法保證輸出和輸入相同。
         </p>}
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">
-          {CATEGORIES.map(([key, title, note]) => <label key={key}
+        <div className="mt-3 grid gap-2">
+          {BALL_DATA.map(([key, title, note, sourceKeys]) => <div key={key} role="group" aria-label={title}
+            className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded border border-zinc-800 bg-zinc-900/60 p-3">
+            <div className="min-w-0 flex-1">
+              <span className="text-sm text-zinc-200">{title}</span>
+              <SourceCount sources={sources} keys={sourceKeys} />
+              <span className="block mt-1 text-xs leading-5 text-zinc-400">{note}</span>
+            </div>
+            {VERSIONS.map(([version, label]) => <label key={version}
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 text-sm">
+              <input type="checkbox" checked={selected.includes(`${key}:${version}`)}
+                disabled={busy} onChange={() => toggle(`${key}:${version}`)} />
+              {label}
+            </label>)}
+          </div>)}
+        </div>
+        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          {OTHER_CATEGORIES.map(([key, title, note]) => <label key={key}
             className="flex cursor-pointer gap-2 rounded border border-zinc-800 bg-zinc-900/60 p-3">
-            <input type="checkbox" className="mt-1" checked={selected.includes(key)}
+            <input type="checkbox" className="mt-1 shrink-0 self-start" checked={selected.includes(key)}
               disabled={busy} onChange={() => toggle(key)} />
             <span className="min-w-0">
-              <span className="block text-sm text-zinc-200">{title}</span>
-              {sources && <span className={`ml-1 text-[11px] ${(sources.counts?.[key] || 0) ? 'text-emerald-400' : 'text-amber-400'}`}>
-                （原始檔 {sources.counts?.[key] || 0} 個）
-              </span>}
+              <span className="text-sm text-zinc-200">{title}</span>
+              <SourceCount sources={sources} keys={[key]} />
               <span className="block mt-1 text-xs leading-5 text-zinc-400">{note}</span>
             </span>
           </label>)}
         </div>
-        <p className="mt-3 text-xs leading-5 text-amber-300">
-          新版匯出直接使用保存的上傳原檔；原始檔不存在時會顯示原因，不會用資料庫推算資料冒充原格式。舊資料集可在 Update Dataset 補傳原檔。
+        <p className="mt-3 text-xs leading-5 text-zinc-400">
+          ZIP 內分成 original（原始）與 annotated（標註後）資料夾；選了標註後會附上 changed_frames.csv，列出改過的 frame 與改前改後的座標。只做 2D 修正不會改變 3D 軌跡。
         </p>
         {error && <p role="alert" className="mt-3 whitespace-pre-wrap rounded bg-red-950/50 p-2 text-xs text-red-300">{error}</p>}
-        <div className="mt-3 text-xs text-zinc-400" role="status">已選擇 {selected.length} 類資料{sources ? '；沒有原始檔的類別可能無法匯出' : ''}。</div>
+        <div className="mt-3 text-xs text-zinc-400" role="status">已選擇 {selected.length} 項{sources ? '；沒有原始檔的資料可能無法匯出' : ''}。</div>
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" disabled={busy} onClick={() => setOpen(false)}
             className="rounded border border-zinc-700 px-3 py-2 text-xs">取消</button>
           <button type="button" disabled={busy || selected.length === 0} onClick={exportSelected}
             className="rounded bg-indigo-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">
-            {busy ? '正在打包…' : `匯出所選 ${selected.length} 類（ZIP）`}
+            {busy ? '正在打包…' : `匯出所選 ${selected.length} 項（ZIP）`}
           </button>
         </div>
       </div>

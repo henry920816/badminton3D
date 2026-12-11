@@ -142,7 +142,7 @@ docker compose down
 
 ## 準備資料集檔案
 
-建立資料集前，先把一場比賽的檔案整理好。網頁會讓你**分類別**各選一個資料夾上傳，所以每一類放在哪個資料夾都可以；但下面標出的資料夾層級（Set 資料夾、`rally*/view*/v3`、比賽名稱資料夾）會被用來配對，必須保留。
+建立資料集前，先把一場比賽的檔案整理好。照下面的結構放在同一個資料夾，就能在建立畫面用「**一鍵上傳整場比賽資料夾**」一次選完，系統會依檔名自動分類（`ball` 與 `ball-mask` 都是 `{Score}.npy`，靠資料夾名稱有沒有 `mask` 區分）；資料夾裡缺的類別，再用各類別的按鈕個別補傳。也可以**分類別**各選一個資料夾上傳，這時每一類放在哪個資料夾都可以；但下面標出的資料夾層級（Set 資料夾、`rally*/view*/v3`、比賽名稱資料夾）會被用來配對，必須保留。
 
 ### 檔案總覽
 
@@ -150,7 +150,7 @@ docker compose down
 
 ```text
 241224_1/
-├─ cameras/                        # 相機參數（必要）
+├─ cameras/                        # 相機參數（選用，不傳就用預設值）
 │  ├─ Cam_0_intrinsic.npy
 │  ├─ Cam_0_extrinsic.npy
 │  └─ ...
@@ -180,7 +180,7 @@ docker compose down
 
 | 類別 | 是否必要 | 檔名規則 | 用什麼對應 |
 | --- | --- | --- | --- |
-| 相機參數 | 必要 | `Cam_{n}_intrinsic.npy`、`Cam_{n}_extrinsic.npy` | `n` = 相機編號 = 影片 `n.mp4` |
+| 相機參數 | 選用（不傳就用 `backend/app/default_cameras/` 的 Cam 0–9 預設值） | `Cam_{n}_intrinsic.npy`、`Cam_{n}_extrinsic.npy` | `n` = 相機編號 = 影片 `n.mp4` |
 | Rally 標註 | 必要 | `RallySeg.csv` | 每一列的 `Score` 是整份資料的 rally 鍵值 |
 | 擊球標註 | 選用 | `shot_annotated.csv` | 與同一個 Set 資料夾的 `RallySeg.csv` 配對；`Rally` 欄 = `Score` |
 | 球軌跡 | 選用 | `{Score}.npy` | 檔名 = `Score` |
@@ -210,6 +210,8 @@ docker compose down
 - `Cam_{n}_extrinsic.npy`：外參，`(3, 4)` 的 `[R | t]`。
 - 每個相機的 intrinsic 和 extrinsic 必須成對。也接受 `cam0_intrinsic.npy`、`0_intrinsic.npy` 這類寫法。
 - 相機編號 `n` 必須和影片檔名 `n.mp4`、2D 標註的 `view{n}` 一致。
+- 預設相機參數對應 [scripts/convert_videos.py](scripts/convert_videos.py) 轉出來、球場線拉直的影片（畸變係數都是 0），影片區要放這版影片，尤其是 3、4 號魚眼鏡頭。
+- 選用的 `Cam_{n}_labelframe.npy`（`(2, 9)`）：這台相機的 2D 標註是在另一種拉直方式的畫面上做的。第一列是標註畫面的拉直參數，第二列是原始鏡頭標定，見 [backend/app/label_frame.py](backend/app/label_frame.py)。系統匯入 2D 時把座標換到影片畫面，匯出時換回標註座標，原始 CSV 不用改。預設的 3、4 號有這個檔，詳見 [`docs/相機參數與2D標註座標換算_20261209.md`](docs/相機參數與2D標註座標換算_20261209.md)。
 - 可以用 [scripts/read_camera.py](scripts/read_camera.py) 印出內容確認（預設讀 `cameras/` 資料夾）。
 
 ### 2. Rally 切分 `RallySeg.csv`
@@ -281,6 +283,7 @@ Rally,Ball Round,Start,End,player,Hit Frame,New Hit Frame,Shot Type,Hand,Note,Di
   ```
 
   `gender` 可填 `male`、`female`、`neutral`。沒上傳時使用後端內建的 [reconstruction_gender.csv](backend/app/reconstruction_gender.csv)；上傳的優先。
+  前端畫人體時也用這個性別的 SMPL 模型（`frontend/public/models/smpl/forward/` 是 neutral，`forward/male/`、`forward/female/` 是男女），所以填的性別必須和算 `racket_transform` 時用的一樣，否則球拍會離開手。模型檔由 `scripts/export_smpl_forward_assets.py --model body_models/human_model_files/smpl/SMPL_MALE.pkl --output-dir frontend/public/models/smpl/forward/male` 產生。
 
 ### 7. 多視角影片
 
@@ -554,9 +557,22 @@ RMS 或最大重投影誤差過大時，應重新點選，或改用視角差異�
 
 此操作無法復原，刪除前請先確認資料集名稱與 ID。
 
-### 匯出 CSV
+### 匯出資料集
 
-目前有載入資料集時，可點選上方 `Export CSV`。匯出內容包含目前資料庫中的軌跡及已儲存的修正結果。
+點選上方「資料工具 → `Export Dataset`」，2D 羽球位置與 3D 球軌跡可以分別選「原始」或「標註後」，也可以都選，下載成一個 ZIP：
+
+```text
+original/            # 原始：上傳時的檔案，不做任何更改
+annotated/           # 標註後
+├─ ball-2d/…csv      # 包含 2D 修正與 2D 修復
+├─ ball/{Score}.npy  # 3D 畫面上目前的軌跡
+└─ ball-mask/{Score}.npy
+changed_frames.csv   # 選了標註後才有：改過的 frame、相機、改前與改後的座標
+```
+
+- 檔名與格式和上傳時相同，`original/` 或 `annotated/` 可以再上傳。同時勾選的相機參數、Rally、人體等原檔，會放進每個版本資料夾。
+- 只做 2D 修正不會改變 3D 軌跡，所以那一格的 3D 標註後會和原始相同。
+- 在系統裡改過的擊球標註不會寫進匯出的 CSV。
 
 ## 資料保存位置
 

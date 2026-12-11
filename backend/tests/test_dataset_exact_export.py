@@ -127,21 +127,22 @@ class ExactExportTest(unittest.TestCase):
         self.db.commit()
         with self.assertRaises(HTTPException) as context:
             export_dataset_categories(self.mid, BackgroundTasks(),
-                                      categories='ball-2d', db=self.db)
+                                      categories='ball-2d:annotated', db=self.db)
         self.assertEqual(context.exception.status_code, 409)
         self.assertIn('版本不一致', context.exception.detail)
 
     def test_all_categories_unedited_files_are_byte_identical(self):
         extras = self.originals()
         response = export_dataset_categories(self.mid, BackgroundTasks(),
-                                              categories=','.join(extras), db=self.db)
+                                              categories='cameras,rally-data,human-racket,ball-2d:original,ball-3d:original',
+                                              db=self.db)
         try:
             with zipfile.ZipFile(response.path) as archive:
                 for category, records in extras.items():
                     for path, content in records:
-                        self.assertEqual(archive.read(f'{category}/{path}'), content)
+                        self.assertEqual(archive.read(f'original/{category}/{path}'), content)
                 self.assertNotIn('export_info.json', archive.namelist())
-                self.assertNotIn('corrections.csv', archive.namelist())
+                self.assertNotIn('changed_frames.csv', archive.namelist())
         finally:
             Path(response.path).unlink(missing_ok=True)
 
@@ -155,23 +156,23 @@ class ExactExportTest(unittest.TestCase):
                         frame=103, visibility=1, x=633, y=444))
         self.db.commit()
         response = export_dataset_categories(self.mid, BackgroundTasks(),
-                                              categories='ball-2d', db=self.db)
+                                              categories='ball-2d:annotated', db=self.db)
         try:
             with zipfile.ZipFile(response.path) as archive:
-                name = 'ball-2d/rally1/view3/v3/match11_1_100_105_view3_calib_ball.csv'
+                name = 'annotated/ball-2d/rally1/view3/v3/match11_1_100_105_view3_calib_ball.csv'
                 rows = archive.read(name)
                 self.assertIn(b'Frame,Visibility,X,Y,Color,Note\r\n', rows)
                 self.assertIn(b'1,1,566.5,577.25,white,unchanged', rows)
                 self.assertIn(b'2,0,0,0,white,keep', rows)
                 self.assertIn(b'3,1,633,444,,', rows)
-                self.assertEqual(len(archive.namelist()), 1)
+                self.assertEqual(archive.namelist(), [name, 'changed_frames.csv'])
         finally:
             Path(response.path).unlink(missing_ok=True)
 
     def test_without_originals_returns_409(self):
         with self.assertRaises(HTTPException) as context:
             export_dataset_categories(self.mid, BackgroundTasks(),
-                                      categories='ball', db=self.db)
+                                      categories='ball-3d:original', db=self.db)
         self.assertEqual(context.exception.status_code, 409)
 
     def test_missing_2d_file_covering_correction_is_not_silently_lost(self):
@@ -181,7 +182,7 @@ class ExactExportTest(unittest.TestCase):
         self.db.commit()
         with self.assertRaises(HTTPException) as context:
             export_dataset_categories(self.mid, BackgroundTasks(),
-                                      categories='ball-2d', db=self.db)
+                                      categories='ball-2d:annotated', db=self.db)
         self.assertEqual(context.exception.status_code, 409)
         self.assertIn('修正', context.exception.detail)
 
@@ -192,10 +193,10 @@ class ExactExportTest(unittest.TestCase):
                                              frame=103, visibility=1, x=500, y=400))
         self.db.commit()
         response = export_dataset_categories(self.mid, BackgroundTasks(),
-                                              categories='ball-2d', db=self.db)
+                                              categories='ball-2d:annotated', db=self.db)
         try:
             with zipfile.ZipFile(response.path) as archive:
-                name = 'ball-2d/rally1/view4/v3/match11_1_100_105_view4_ball.csv'
+                name = 'annotated/ball-2d/rally1/view4/v3/match11_1_100_105_view4_ball.csv'
                 self.assertIn(name, archive.namelist())
                 self.assertIn(b'Frame,Visibility,X,Y\n3,1,500,400\n', archive.read(name))
         finally:
@@ -248,10 +249,10 @@ class ExactExportTest(unittest.TestCase):
         self.assertTrue(result['source_backup_saved'])
         self.assertEqual(self.db.query(BallPosition2D).filter_by(frame=101).one().x, 88)
         response = export_dataset_categories(self.mid, BackgroundTasks(),
-                                              categories='ball-2d', db=self.db)
+                                              categories='ball-2d:annotated', db=self.db)
         try:
             with zipfile.ZipFile(response.path) as archive:
-                self.assertEqual(archive.read('ball-2d/rally1/view3/v3/match11_1_100_105_view3_calib_ball.csv'),
+                self.assertEqual(archive.read('annotated/ball-2d/rally1/view3/v3/match11_1_100_105_view3_calib_ball.csv'),
                                  b'Frame,Visibility,X,Y,Extra\n1,1,88,99,ok\n')
         finally:
             Path(response.path).unlink(missing_ok=True)

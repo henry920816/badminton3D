@@ -4,6 +4,7 @@
 """
 
 import math
+import os
 import re
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from .dataset_helpers import (
 )
 
 CAMERA_PATTERN = re.compile(
-    r"^(?:cam(?:era)?[_-]?)?(\d+)[_-](intrinsic|extrinsic)\.npy$",
+    r"^(?:cam(?:era)?[_-]?)?(\d+)[_-](intrinsic|extrinsic|labelframe)\.npy$",
     re.IGNORECASE,
 )
 
@@ -42,6 +43,30 @@ ALLOWED_COORDINATE_MODES = {
 
 
 
+# 沒上傳相機參數時使用的預設值（同一座球場的 Cam 0–9）。部署時可用環境變數換成別的資料夾。
+DEFAULT_CAMERA_DIR = Path(
+    os.getenv(
+        "DEFAULT_CAMERA_DIR",
+        str(Path(__file__).with_name("default_cameras")),
+    )
+)
+
+
+def default_camera_files() -> list[Path]:
+    if not DEFAULT_CAMERA_DIR.is_dir():
+        return []
+
+    return sorted(
+        path
+        for path in DEFAULT_CAMERA_DIR.iterdir()
+        if path.is_file() and CAMERA_PATTERN.fullmatch(path.name)
+    )
+
+
+def uses_default_cameras(manifest: dict) -> bool:
+    return not manifest["categories"]["cameras"]
+
+
 def camera_record_map(
     base: Path,
     manifest: dict,
@@ -50,6 +75,15 @@ def camera_record_map(
         int,
         dict[str, dict],
     ] = {}
+
+    if uses_default_cameras(manifest):
+        for path in default_camera_files():
+            match = CAMERA_PATTERN.fullmatch(path.name)
+            result.setdefault(int(match.group(1)), {})[match.group(2).lower()] = {
+                "original_name": path.name,
+                "path": path,
+            }
+        return result
 
     for record in manifest[
         "categories"
@@ -173,6 +207,26 @@ def load_extrinsic(
     return value
 
 
+def load_label_frame(
+    path: Path,
+    camera_id: str,
+) -> dict:
+    """Cam_n_labelframe.npy：(2, 9)，第一列是 2D 標註畫面的拉直方式，第二列是原始鏡頭標定。
+
+    見 label_frame.py。這個檔是選用的，只有標註畫面跟影片不同的相機才需要。
+    """
+    try:
+        raw = np.load(path, allow_pickle=False)
+    except Exception as exc:
+        raise ValueError(f"{camera_id} labelframe 無法載入：{exc}") from exc
+    if not np.issubdtype(raw.dtype, np.number) or raw.shape != (2, 9):
+        raise ValueError(f"{camera_id} labelframe 必須是 (2, 9) 的數字陣列，實際 shape {list(raw.shape)}")
+    value = np.asarray(raw, dtype=np.float64)
+    if not np.isfinite(value).all() or (value[:, :2] <= 0).any():
+        raise ValueError(f"{camera_id} labelframe 焦距無效")
+    return {"lens": value[0].tolist(), "rawLens": value[1].tolist()}
+
+
 def inspect_cameras(
     base: Path,
     manifest: dict,
@@ -206,11 +260,18 @@ def inspect_cameras(
         manifest,
     )
 
+    using_default = uses_default_cameras(manifest)
+
     if not files:
         errors.append(
-            "尚未上傳相機參數。"
+            "尚未上傳相機參數，也找不到預設相機參數。"
             "請選擇 Cam_0_intrinsic.npy、"
             "Cam_0_extrinsic.npy 等檔案"
+        )
+    elif using_default:
+        warnings.append(
+            "未上傳相機參數，將使用預設相機參數"
+            f"（{len(files)} 台相機）"
         )
 
     for index in sorted(files):
@@ -267,6 +328,12 @@ def inspect_cameras(
             except Exception as exc:
                 item_errors.append(str(exc))
 
+        if "labelframe" in pair:
+            try:
+                load_label_frame(pair["labelframe"]["path"], camera_id)
+            except Exception as exc:
+                item_errors.append(str(exc))
+
         cameras.append(
             {
                 "id": camera_id,
@@ -311,6 +378,7 @@ def inspect_cameras(
 
     return {
         "file_count": len(records),
+        "using_default": using_default and bool(files),
         "camera_count": len(cameras),
         "valid": not errors,
         "items": cameras,
@@ -565,6 +633,10 @@ def load_cameras(
         )
 
         pose = camera_pose(extrinsic)
+        label_frame = (
+            load_label_frame(pair["labelframe"]["path"], f"cam{index}")
+            if "labelframe" in pair else None
+        )
 
         result.append(
             {
@@ -619,6 +691,7 @@ def load_cameras(
                         distortion,
                     ),
                     "courtWorldTransform": transform,
+                    **({"labelFrame": label_frame} if label_frame else {}),
                 },
             }
         )

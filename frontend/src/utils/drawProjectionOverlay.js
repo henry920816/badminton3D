@@ -1,6 +1,6 @@
 import { project3DToImage } from './cameraProjection.js';
 
-function getObjectContainRect(container, video) {
+export function getObjectContainRect(container, video) {
   const boxWidth = Math.max(1, Math.round(container?.clientWidth || video?.clientWidth || 0));
   const boxHeight = Math.max(1, Math.round(container?.clientHeight || video?.clientHeight || 0));
   const videoWidth = video?.videoWidth || 1280;
@@ -155,26 +155,64 @@ export function drawProjectionOverlay({
   if (epipolarGuide?.lines?.length && cameraParams) {
     const width = Number(cameraParams.imageWidth || video.videoWidth || 1920);
     const height = Number(cameraParams.imageHeight || video.videoHeight || 1200);
+    // 2D 修正畫白線，和青色的 2D 標註圈分得開；2D 修復維持青色
+    const lineColor = correctionOverlay ? 'rgba(255,255,255,0.8)' : 'rgba(34,211,238,0.7)';
+    const toCanvas = point => ({
+      x: rectangle.x + point.u * rectangle.width / width,
+      y: rectangle.y + point.v * rectangle.height / height
+    });
+    // 每台相機只在最長的那段線上標一次，避免同一台標好幾個
+    const longestByCamera = new Map();
     context.save();
-    context.strokeStyle = 'rgba(34,211,238,0.65)';
-    context.lineWidth = 1.3;
-    context.setLineDash([5, 4]);
+    context.strokeStyle = lineColor;
+    context.lineWidth = 1;
+    context.setLineDash([]);
     for (const line of epipolarGuide.lines) {
+      const canvasPoints = line.points.map(toCanvas);
+      let length = 0;
       context.beginPath();
-      line.points.forEach((point, index) => {
-        const u = rectangle.x + point.u * rectangle.width / width;
-        const v = rectangle.y + point.v * rectangle.height / height;
-        if (index === 0) context.moveTo(u, v);
-        else context.lineTo(u, v);
+      canvasPoints.forEach((point, index) => {
+        if (index === 0) context.moveTo(point.x, point.y);
+        else {
+          context.lineTo(point.x, point.y);
+          length += Math.hypot(point.x - canvasPoints[index - 1].x, point.y - canvasPoints[index - 1].y);
+        }
       });
       context.stroke();
+      const best = longestByCamera.get(line.cameraIndex);
+      if (!best || length > best.length) longestByCamera.set(line.cameraIndex, { points: canvasPoints, length });
+    }
+    // 線上標相機編號（小字）：放在線的 15% 處（離球通常較遠）
+    context.font = '9px ui-sans-serif, system-ui, sans-serif';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    for (const [cameraIndex, { points, length }] of longestByCamera) {
+      if (length < 40 || !Number.isFinite(Number(cameraIndex))) continue;
+      const target = length * 0.15;
+      let walked = 0;
+      for (let index = 1; index < points.length; index++) {
+        const a = points[index - 1];
+        const b = points[index];
+        const step = Math.hypot(b.x - a.x, b.y - a.y);
+        if (walked + step < target) {
+          walked += step;
+          continue;
+        }
+        const t = step > 0 ? (target - walked) / step : 0;
+        // 數字保持正立：轉向的 6、9 會分不出來
+        const text = String(cameraIndex);
+        const textWidth = context.measureText(text).width;
+        context.save();
+        context.translate(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+        context.fillStyle = 'rgba(0,0,0,0.65)';
+        context.fillRect(-textWidth / 2 - 2, -5.5, textWidth + 4, 11);
+        context.fillStyle = lineColor;
+        context.fillText(text, 0, 0.5);
+        context.restore();
+        break;
+      }
     }
     context.restore();
-    const minimum = epipolarGuide.minimum;
-    if (minimum && Number.isFinite(minimum.u) && Number.isFinite(minimum.v)) {
-      drawPoint({ u: minimum.u, v: minimum.v, imageWidth: width, imageHeight: height,
-        fillStyle: '#f0abfc', hollow: true, strokeWidth: 2, radius: 7 });
-    }
   }
   const ball2DPoint = ball2DMap?.get(currentFrame);
   if (showBall2D && Number(ball2DPoint?.visibility) === 1) {

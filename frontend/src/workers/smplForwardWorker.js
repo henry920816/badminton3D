@@ -2,6 +2,8 @@ let model = null;
 
 // SMPL 的 L_Hand、R_Hand 關節，位置大約在掌心
 const HAND_JOINTS = [22, 23];
+// SMPL 的 Head 關節，第一人稱視角用它的位置與朝向
+const HEAD_JOINT = 15;
 function rodrigues(v) {
   const x0 = Number(v?.[0] || 0);
   const y0 = Number(v?.[1] || 0);
@@ -192,10 +194,19 @@ function computeFrame(message) {
       z: z + Number(message.trans?.[2] || 0)
     };
   });
+  // 頭部：位置同手掌的算法；朝向取蒙皮矩陣的旋轉部分（列優先 3x3），
+  // 作用在 SMPL 靜止姿勢的軸上就是目前頭部的方向
+  const headTransform = transforms[HEAD_JOINT];
+  const [hx, hy, hz] = transformPoint(headTransform, model.joints[HEAD_JOINT * 3], model.joints[HEAD_JOINT * 3 + 1], model.joints[HEAD_JOINT * 3 + 2]);
+  const headPose = {
+    position: [hx + Number(message.trans?.[0] || 0), hy + Number(message.trans?.[1] || 0), hz + Number(message.trans?.[2] || 0)],
+    rotation: [headTransform[0], headTransform[1], headTransform[2], headTransform[4], headTransform[5], headTransform[6], headTransform[8], headTransform[9], headTransform[10]]
+  };
   return {
     jointMatrices,
     poseFeature,
     handPoints,
+    headPose,
     racketMatrix: precomputedRacketMatrix || computeRacketMatrix(message.racket_pose, rotMats, model.joints, model.shared.parents, message.trans)
   };
 }
@@ -204,6 +215,7 @@ function processFrameMessage(message) {
     jointMatrices,
     poseFeature,
     handPoints,
+    headPose,
     racketMatrix
   } = computeFrame(message);
   self.postMessage({
@@ -214,6 +226,7 @@ function processFrameMessage(message) {
     jointMatrices,
     poseFeature,
     handPoints,
+    headPose,
     trans: message.trans,
     racketMatrix
   }, [jointMatrices.buffer, poseFeature.buffer]);

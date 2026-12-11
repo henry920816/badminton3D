@@ -891,18 +891,28 @@ def _smpl_forward_model(gender: str) -> dict:
     gender = _safe_gender(gender)
     prefix = f"SMPL_FORWARD_{gender.upper()}"
 
+    # 球拍位置（racket_transform）是用同一個性別的 SMPL 算的，
+    # 人體也要用同一個模型畫，球拍才會黏在手上。
+    # neutral 放在 forward/ 根目錄；male、female 各自在 forward/<gender>/。
+    if gender == "neutral":
+        default_shared_url = "/models/smpl/forward/shared.json"
+        default_player_url = "/models/smpl/forward/players/neutral.json"
+    else:
+        default_shared_url = f"/models/smpl/forward/{gender}/shared.json"
+        default_player_url = f"/models/smpl/forward/{gender}/players/{gender}.json"
+
     shared_url = os.getenv(
         f"{prefix}_SHARED_URL",
         os.getenv(
             "SMPL_FORWARD_SHARED_URL",
-            "/models/smpl/forward/shared.json",
+            default_shared_url,
         ),
     )
     player_url = os.getenv(
         f"{prefix}_PLAYER_URL",
         os.getenv(
             "SMPL_FORWARD_PLAYER_URL",
-            "/models/smpl/forward/players/neutral.json",
+            default_player_url,
         ),
     )
 

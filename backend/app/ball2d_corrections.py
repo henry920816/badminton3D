@@ -19,6 +19,7 @@ from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from .db import get_db
+from .label_frame import LabelFrameError, convert_rows
 from .models import BallPosition2D, BallPosition2DCorrection, Match, Rally
 from .edit_history import make_batch, add_history, snapshot
 
@@ -299,9 +300,23 @@ def export_corrected_ball_2d(
     match = _require_match(db, match_id)
     number = match_number if match_number is not None else match.id
 
-    rows_by_camera: dict[int, dict[int, dict]] = {}
+    # 資料庫存系統畫面座標，匯出時換算回 2D 標註座標 (見 label_frame.py)。
+    from .repair_geometry import cameras_by_index_for_match
+    cameras = cameras_by_index_for_match(match)
+
+    def to_label(camera_index, rows):
+        try:
+            return convert_rows(cameras.get(camera_index), rows, to="label")
+        except LabelFrameError as exc:
+            raise HTTPException(409, detail=f"{exc}，請把這一格的 2D 修正移到畫面內再匯出") from exc
+
+    by_camera: dict[int, list[dict]] = {}
     for row in load_ball_2d_rows(db, match_id, 0, ALL_FRAMES, source="corrected"):
-        rows_by_camera.setdefault(row["camera_index"], {})[row["frame"]] = row
+        by_camera.setdefault(row["camera_index"], []).append(row)
+    rows_by_camera: dict[int, dict[int, dict]] = {
+        camera_index: {row["frame"]: row for row in to_label(camera_index, rows)}
+        for camera_index, rows in by_camera.items()
+    }
 
     rallies = (
         db.query(Rally)
@@ -338,7 +353,13 @@ def export_corrected_ball_2d(
                     ],
                 ))
 
-        corrections = list_ball_2d_corrections(match_id, db=db)
+        corrections = []
+        for item in list_ball_2d_corrections(match_id, db=db):
+            item = {**item, **to_label(item["camera_index"], [item])[0]}
+            if item["original"]:
+                original = to_label(item["camera_index"], [{**item["original"], "frame": item["frame"]}])[0]
+                item["original"] = {key: original[key] for key in ("visibility", "x", "y")}
+            corrections.append(item)
         zipped.writestr("corrections.csv", _csv_text(
             [
                 "Camera", "Frame", "Visibility", "X", "Y",

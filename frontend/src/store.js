@@ -1,6 +1,15 @@
 import { create } from 'zustand';
+import { framesInRange, keepPinsForRange, normalizeRefitRange, toggleFrame } from './utils/trajAnchorRefit.js';
 import { getCameraScenePose } from './utils/cameraScenePose.js';
 const BALL_2D_SOURCE_KEY = 'badminton3d.ball2DSource';
+const EMPTY_TRAJ_REFIT = {
+  startFrame: null,
+  endFrame: null,
+  excludedFrames: [],
+  // 'pairwise' | 'traj' | null：範圍頭 / 尾那一格必須經過哪個點
+  pinStart: null,
+  pinEnd: null
+};
 
 // 預設讀修正後的資料：沒有任何修正時和原始資料完全一樣
 function loadBall2DSource() {
@@ -72,6 +81,13 @@ export const useAppStore = create((set, get) => ({
   activeReplaySegmentId: null,
   smplReplayBySegmentId: new Map(),
   showSmplReplay: true,
+  // 第一人稱視角跟著誰：'player-<player_index>'、'shuttle'（羽球），
+  // null 表示一般的環繞視角。球員用 player_index 而不是 playerReplay.id，
+  // 換到下一球時仍跟同一個人
+  firstPersonTarget: null,
+  setFirstPersonTarget: target => set({
+    firstPersonTarget: typeof target === 'string' ? target : null
+  }),
   trajByFrame: new Map(),
   ball2DByCameraFrame: new Map(),
   loadedBall2DCameras: new Set(),
@@ -146,9 +162,6 @@ export const useAppStore = create((set, get) => ({
       ball2DCorrections: byCamera
     });
   },
-  // 擊球瞬間把拍面轉向球飛出去的方向。關掉的話球拍就完全跟著 SMPL
-  // 手腕的姿態走，方便比對這個修正到底改了什麼。預設開著，維持原本行為。
-  racketAimEnabled: true,
   // 另外畫一條 2D 標註兩兩重建的 3D 軌跡，和 ball_traj 的灰線比對用
   showPairwiseTrajectory: false,
   // 每位球員目前畫面上的關鍵點世界座標（與軌跡點同一套 raw 座標），
@@ -164,19 +177,33 @@ export const useAppStore = create((set, get) => ({
   setTraj3DPreviewPoints: points => set({
     traj3DPreviewPoints: points || []
   }),
+  trajRefitPreviewMeta: null,
+  setTrajRefitPreviewMeta: meta => set({
+    trajRefitPreviewMeta: meta || null
+  }),
   activeTraj3DVersion: null,
   setActiveTraj3DVersion: version => set({
     activeTraj3DVersion: version
   }),
   activeItem: null,
   selectedTrajFrames: [],
+  // 3D 物理修復：範圍、剔除的 2D 點（擊球由後端自動偵測）。undo/redo 放在 store，
+  // 關掉修復模式（面板卸載）再打開也還在
+  trajRefit: EMPTY_TRAJ_REFIT,
+  trajRefitUndoStack: [],
+  trajRefitRedoStack: [],
   repairMode: false,
   previewRange: null,
   setMatchId: id => {
     set({
       matchId: id,
       activeTraj3DVersion: null,
-      traj3DPreviewPoints: []
+      traj3DPreviewPoints: [],
+      trajRefitPreviewMeta: null,
+      trajRefit: EMPTY_TRAJ_REFIT,
+      trajRefitUndoStack: [],
+      trajRefitRedoStack: [],
+      selectedTrajFrames: []
     });
   },
   setZoom: px => {
@@ -366,7 +393,8 @@ export const useAppStore = create((set, get) => ({
   setActiveCameraFromScene: id => {
     set({
       activeCameraId: id,
-      sceneCameraTargetId: id
+      sceneCameraTargetId: id,
+      firstPersonTarget: null
     });
   },
   setSceneCameraTarget: id => {
@@ -431,6 +459,80 @@ export const useAppStore = create((set, get) => ({
       repairMode: !state.repairMode
     }));
   },
+  setTrajRefitBound: (which, frame) => {
+    set(state => {
+      const next = {
+        ...state.trajRefit,
+        [which === 'end' ? 'endFrame' : 'startFrame']: Number.isInteger(frame) ? frame : null
+      };
+      const range = normalizeRefitRange(next.startFrame, next.endFrame);
+      const pins = keepPinsForRange(state.trajRefit, next);
+      return {
+        trajRefit: range ? {
+          ...next,
+          ...pins,
+          excludedFrames: framesInRange(next.excludedFrames, range)
+        } : {
+          ...next,
+          ...pins
+        },
+        traj3DPreviewPoints: [],
+        trajRefitPreviewMeta: null
+      };
+    });
+  },
+  setTrajRefitPin: (which, source) => {
+    set(state => ({
+      trajRefit: {
+        ...state.trajRefit,
+        [which === 'end' ? 'pinEnd' : 'pinStart']: source || null
+      },
+      traj3DPreviewPoints: [],
+      trajRefitPreviewMeta: null
+    }));
+  },
+  toggleTrajRefitExcluded: frame => {
+    set(state => ({
+      trajRefit: {
+        ...state.trajRefit,
+        excludedFrames: toggleFrame(state.trajRefit.excludedFrames, frame)
+      },
+      traj3DPreviewPoints: [],
+      trajRefitPreviewMeta: null
+    }));
+  },
+  clearTrajRefit: () => {
+    set({
+      trajRefit: EMPTY_TRAJ_REFIT,
+      traj3DPreviewPoints: [],
+      trajRefitPreviewMeta: null
+    });
+  },
+  pushTrajRefitVersion: versionId => {
+    set(state => ({
+      trajRefitUndoStack: [...state.trajRefitUndoStack, versionId],
+      trajRefitRedoStack: []
+    }));
+  },
+  // 'undo' 把最後一筆從 undo 移到 redo，'redo' 反過來
+  moveTrajRefitVersion: direction => {
+    set(state => {
+      if (direction === 'undo') {
+        const versionId = state.trajRefitUndoStack[state.trajRefitUndoStack.length - 1];
+        if (versionId == null) return {};
+        return {
+          trajRefitUndoStack: state.trajRefitUndoStack.slice(0, -1),
+          trajRefitRedoStack: [...state.trajRefitRedoStack, versionId]
+        };
+      }
+      const versionId = state.trajRefitRedoStack[state.trajRefitRedoStack.length - 1];
+      if (versionId == null) return {};
+      return {
+        trajRefitRedoStack: state.trajRefitRedoStack.slice(0, -1),
+        trajRefitUndoStack: [...state.trajRefitUndoStack, versionId]
+      };
+    });
+  },
   toggleTrajFrameSelection: frame => {
     set(state => {
       let nextFrames = [...state.selectedTrajFrames];
@@ -449,7 +551,9 @@ export const useAppStore = create((set, get) => ({
   },
   clearTrajSelection: () => {
     set({
-      selectedTrajFrames: []
+      selectedTrajFrames: [],
+      traj3DPreviewPoints: [],
+      trajRefitPreviewMeta: null
     });
   },
   upsertTrajPoints: points => {
@@ -506,11 +610,6 @@ export const useAppStore = create((set, get) => ({
   toggleShowPairwiseTrajectory: () => {
     set(state => ({
       showPairwiseTrajectory: !state.showPairwiseTrajectory
-    }));
-  },
-  toggleRacketAim: () => {
-    set(state => ({
-      racketAimEnabled: !state.racketAimEnabled
     }));
   },
   setPlayerKeypoints: (playerKey, keypoints) => {

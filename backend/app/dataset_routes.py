@@ -17,6 +17,7 @@ from .dataset_originals import save_new_dataset_sources
 from .dataset_upload import (
     CATEGORY_NAMES, clean_expired_sessions, default_manifest,
     import_dataset_from_session, inspect_upload_session, load_session,
+    materialize_default_cameras,
     remove_record_file, save_manifest, session_dir,
     store_uploaded_files, validate_category,
 )
@@ -219,6 +220,11 @@ def finalize_upload_session(
                 "上傳設定格式錯誤"
             )
 
+        used_default_cameras = materialize_default_cameras(
+            base,
+            manifest,
+        )
+
         result = import_dataset_from_session(
             db,
             base,
@@ -226,6 +232,12 @@ def finalize_upload_session(
             settings,
         )
         created_match_id = int(result["match_id"])
+
+        if used_default_cameras:
+            result["warnings"].insert(
+                0,
+                "未上傳相機參數，已使用預設相機參數",
+            )
 
         # 封存使用者上傳的原檔；不能再依資料庫猜原本 CSV 欄位或 NPY/PTH。
         save_new_dataset_sources(created_match_id, base, manifest)
