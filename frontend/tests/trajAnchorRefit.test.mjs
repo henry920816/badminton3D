@@ -66,11 +66,13 @@ test('buildRefitPayload sends only known pin sources', () => {
     excludedFrames: [],
     pinStart: 'pairwise',
     pinEnd: 'bogus',
+    interiorPins: {100: 'traj', 115: 'pairwise', 130: 'traj', 140: 'bogus'},
     source: 'original',
     mode: 'apply',
   });
   assert.equal(payload.pin_start, 'pairwise');
   assert.equal(payload.pin_end, null);
+  assert.deepEqual(payload.interior_pins, [{frame: 115, source: 'pairwise'}, {frame: 130, source: 'traj'}]);
 });
 
 test('keepPinsForRange drops a pin when its end moves to another frame', () => {

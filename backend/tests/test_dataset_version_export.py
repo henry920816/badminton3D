@@ -313,6 +313,7 @@ class VersionExportTest(unittest.TestCase):
         self.add_point(102, 70, 80, 90)
         self.db.commit()
         rows = self.changes(self.export('ball-2d:annotated,ball-3d:annotated'))
+        self.assertTrue(all(row['Modified'] == '1' for row in rows))
         self.assertEqual([(r['Type'], r['Rally'], r['Score'], r['Camera'], r['Frame'], r['Source']) for r in rows], [
             ('2D', '1', '1_01_00', '3', '101', '2D 修正'),
             ('3D', '1', '1_01_00', '', '101', '3D 修改'),

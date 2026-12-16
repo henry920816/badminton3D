@@ -155,6 +155,18 @@ class TestSolveFlight(unittest.TestCase):
         self.assertEqual(result["metrics"]["pinned"], ["end", "start"])
         self.assertEqual(result["warnings"], [])
 
+    def test_multiple_interior_pins_are_exact_and_replace_observations(self):
+        positions = _flight()
+        obs = [_obs(frame, positions[frame - 100]) for frame in range(100, 151, 2)]
+        pins = {
+            str(frame): {**_obs(frame, positions[frame - 100] + [0, offset, 0]), "source": "traj"}
+            for frame, offset in [(114, -0.08), (132, 0.06)]
+        }
+        result = solve_flight(obs, 100, 150, FPS, pins=pins)
+        for frame, pin in ((int(frame), pin) for frame, pin in pins.items()):
+            self.assertLess(_dist(result["points"][frame - 100], [pin[axis] for axis in "xyz"]), 1e-9)
+            self.assertEqual([row["status"] for row in result["observations"] if row["frame"] == frame], ["pinned"])
+
     def test_pin_off_the_arc_is_still_passed_through_and_reported(self):
         positions = _flight()
         obs = [_obs(f, positions[f - 100]) for f in range(100, 151, 2)]

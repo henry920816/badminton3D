@@ -55,6 +55,7 @@ export function buildRefitPayload({
   excludedFrames,
   pinStart,
   pinEnd,
+  interiorPins = {},
   source,
   mode
 }) {
@@ -64,6 +65,11 @@ export function buildRefitPayload({
     excluded_frames: framesInRange(excludedFrames, range),
     pin_start: pinValue(pinStart),
     pin_end: pinValue(pinEnd),
+    ...(Object.keys(interiorPins).length ? {
+      interior_pins: Object.entries(interiorPins)
+        .map(([frame, source]) => ({frame: Number(frame), source: pinValue(source)}))
+        .filter(pin => pin.source && pin.frame > range.startFrame && pin.frame < range.endFrame)
+    } : {}),
     source: source === 'corrected' ? 'corrected' : 'original',
     mode
   };
