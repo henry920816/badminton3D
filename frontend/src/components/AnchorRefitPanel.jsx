@@ -65,6 +65,7 @@ export default function AnchorRefitPanel({
   const setTrajRefitBound = useAppStore(s => s.setTrajRefitBound);
   const toggleTrajRefitExcluded = useAppStore(s => s.toggleTrajRefitExcluded);
   const setTrajRefitPin = useAppStore(s => s.setTrajRefitPin);
+  const setInteriorPin = useAppStore(s => s.setTrajRefitInteriorPin);
   const trajByFrame = useAppStore(s => s.trajByFrame);
   const clearTrajRefit = useAppStore(s => s.clearTrajRefit);
   const meta = useAppStore(s => s.trajRefitPreviewMeta);
@@ -104,6 +105,7 @@ export default function AnchorRefitPanel({
           excludedFrames: trajRefit.excludedFrames,
           pinStart: trajRefit.pinStart,
           pinEnd: trajRefit.pinEnd,
+          interiorPins: trajRefit.interiorPins,
           source: ball2DSource,
           mode: 'preview'
         }));
@@ -153,6 +155,7 @@ export default function AnchorRefitPanel({
         excludedFrames: trajRefit.excludedFrames,
         pinStart: trajRefit.pinStart,
         pinEnd: trajRefit.pinEnd,
+        interiorPins: trajRefit.interiorPins,
         source: ball2DSource,
         mode: 'apply'
       }));
@@ -243,6 +246,25 @@ export default function AnchorRefitPanel({
 
       <section className="flex flex-col gap-1">
         <div className={step}>2. 2D 重建點 拿來擬合</div>
+        <p className={hint}>2D 球心有誤時先在影片修正。若 3D 也有誤，切到「修正後」的 2D 來源再預覽。</p>
+        {range && <>
+          <label className="flex items-center gap-2">
+            <span>中間固定點 F{currentFrame}</span>
+            <select aria-label="目前影格的固定點來源" className="flex-1 rounded border border-zinc-700 bg-zinc-800 px-1 py-0.5"
+              value={trajRefit.interiorPins[currentFrame] || ''}
+              disabled={busy || currentFrame <= range.startFrame || currentFrame >= range.endFrame}
+              onChange={event => setInteriorPin(currentFrame, event.target.value)}>
+              <option value="">不固定</option>
+              <option value="pairwise" disabled={!pairwiseFrames.has(currentFrame)}>2D 重建點</option>
+              <option value="traj" disabled={!trajByFrame.has(currentFrame)}>原本的 3D 點</option>
+            </select>
+          </label>
+          <div className="flex flex-wrap gap-1">
+            {Object.entries(trajRefit.interiorPins).map(([frame, source]) =>
+              <FrameChip key={frame} frame={Number(frame)} label={source === 'pairwise' ? '固定 2D 重建' : '固定 3D'}
+                tone="excluded" disabled={busy} onSeek={seekFrame} onRemove={value => setInteriorPin(value, null)} />)}
+          </div>
+        </>}
         {trajRefit.excludedFrames.length > 0 && <div className="flex flex-wrap gap-1">
             {trajRefit.excludedFrames.map(frame => <FrameChip key={frame} frame={frame} label="剔除" tone="excluded" disabled={busy} onSeek={seekFrame} onRemove={toggleTrajRefitExcluded} />)}
           </div>}
@@ -266,7 +288,7 @@ export default function AnchorRefitPanel({
 
       <section className="flex flex-col gap-1.5">
         <div className={step}>3. 套用</div>
-        <button type="button" onClick={applyRefit} disabled={!range || Boolean(setupProblem) || busy} className="bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white rounded px-2.5 py-1.5 font-medium transition-colors">
+        <button type="button" onClick={applyRefit} disabled={!range || Boolean(setupProblem) || busy || previewing || !metrics || Boolean(errorText)} className="bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white rounded px-2.5 py-1.5 font-medium transition-colors">
           {busy ? '處理中…' : '套用修復'}
         </button>
       </section>

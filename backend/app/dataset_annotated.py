@@ -26,7 +26,7 @@ SAME_M = 1e-6
 
 CHANGE_COLUMNS = ['Type', 'Rally', 'Score', 'Camera', 'Frame', 'Source',
                   'OldVisible', 'OldX', 'OldY', 'OldZ',
-                  'NewVisible', 'NewX', 'NewY', 'NewZ', 'Note']
+                  'NewVisible', 'NewX', 'NewY', 'NewZ', 'Note', 'Modified']
 
 
 # -----------------------------------------------------------------------------
@@ -282,11 +282,11 @@ def changed_frames_csv(rallies, changes_2d, changes_3d):
     for (camera, frame), change in sorted(changes_2d.items(), key=lambda item: (item[0][1], item[0][0])):
         rally = next((r for r in rallies if r.start_frame <= frame <= r.end_frame), None)
         writer.writerow({'Type': '2D', **_rally_columns(rally), 'Camera': camera, 'Frame': frame,
-                         'Source': change.source,
+                         'Source': change.source, 'Modified': 1,
                          **_label_columns('Old', change.before), **_label_columns('New', change)})
     for change in changes_3d:
         writer.writerow({'Type': '3D', **_rally_columns(change.rally), 'Frame': change.frame,
-                         'Source': '3D 補點' if change.before is None else '3D 修改',
+                         'Source': '3D 補點' if change.before is None else '3D 修改', 'Modified': 1,
                          **_point_columns('Old', change.before), **_point_columns('New', change.after),
                          'Note': '' if change.rally else '不在任何 Rally 範圍內，未寫入 npy'})
     # 加 BOM，Excel 才不會把中文開成亂碼

@@ -8,6 +8,7 @@ const EMPTY_TRAJ_REFIT = {
   excludedFrames: [],
   // 'pairwise' | 'traj' | null：範圍頭 / 尾那一格必須經過哪個點
   pinStart: null,
+  interiorPins: {},
   pinEnd: null
 };
 
@@ -471,6 +472,8 @@ export const useAppStore = create((set, get) => ({
         trajRefit: range ? {
           ...next,
           ...pins,
+          interiorPins: Object.fromEntries(Object.entries(next.interiorPins)
+            .filter(([frame]) => Number(frame) > range.startFrame && Number(frame) < range.endFrame)),
           excludedFrames: framesInRange(next.excludedFrames, range)
         } : {
           ...next,
@@ -491,6 +494,16 @@ export const useAppStore = create((set, get) => ({
       trajRefitPreviewMeta: null
     }));
   },
+  setTrajRefitInteriorPin: (frame, source) => set(state => {
+    const interiorPins = {...state.trajRefit.interiorPins};
+    if (source) interiorPins[frame] = source;
+    else delete interiorPins[frame];
+    return {
+      trajRefit: {...state.trajRefit, interiorPins},
+      traj3DPreviewPoints: [],
+      trajRefitPreviewMeta: null
+    };
+  }),
   toggleTrajRefitExcluded: frame => {
     set(state => ({
       trajRefit: {

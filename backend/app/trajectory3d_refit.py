@@ -26,6 +26,7 @@ from datetime import datetime
 from typing import Literal
 
 import numpy as np
+from scipy.interpolate import CubicSpline
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from scipy.optimize import least_squares
@@ -89,6 +90,11 @@ COURT_FLOOR_TOLERANCE = 0.2
 COURT_MAX_HEIGHT = 12.0
 
 
+class InteriorPin(BaseModel):
+    frame: int = Field(ge=0)
+    source: Literal["pairwise", "traj"]
+
+
 class AnchorRefitPayload(BaseModel):
     start_frame: int = Field(ge=0)
     end_frame: int = Field(ge=0)
@@ -98,6 +104,7 @@ class AnchorRefitPayload(BaseModel):
     # from the 2D reconstruction ("pairwise") or the existing 3D ("traj").
     pin_start: Literal["pairwise", "traj"] | None = None
     pin_end: Literal["pairwise", "traj"] | None = None
+    interior_pins: list[InteriorPin] = Field(default_factory=list, max_length=100)
     mode: str = "preview"
 
 
@@ -450,6 +457,24 @@ def _bend_to_pins(points: list[dict], pins: dict[str, dict], start_frame: int, e
     Returns how far each pin was from the unbent result.
     """
     by_frame = {p["frame"]: p for p in points}
+    interior = {int(key): pin for key, pin in pins.items() if key not in ("start", "end")}
+    if interior:
+        controls = {start_frame: pins.get("start"), end_frame: pins.get("end"), **interior}
+        offsets = {
+            frame: _obs_vec(pin) - _obs_vec(by_frame[frame]) if pin is not None else np.zeros(3)
+            for frame, pin in controls.items()
+        }
+        knots = sorted(offsets)
+        correction = CubicSpline(knots, [offsets[frame] for frame in knots], bc_type="natural")
+        for point, shift in zip(points, correction([p["frame"] for p in points])):
+            for axis, offset in zip(("x", "y", "z"), shift):
+                point[axis] += float(offset)
+        for frame, pin in controls.items():
+            if pin is not None:
+                by_frame[frame].update({axis: pin[axis] for axis in ("x", "y", "z")})
+        return {key: float(np.linalg.norm(offsets[
+            start_frame if key == "start" else end_frame if key == "end" else int(key)
+        ])) for key in pins}
     offsets = {}
     for which, frame in (("start", start_frame), ("end", end_frame)):
         pin = pins.get(which)
@@ -498,6 +523,7 @@ def solve_flight(
 
     pins = {k: v for k, v in (pins or {}).items() if v is not None}
     pin_frames = {"start": start_frame, "end": end_frame}
+    pin_frames.update({key: int(key) for key in pins if key not in pin_frames})
     pin_obs = [
         {**pin, "frame": pin_frames[which], "pinned": True, "weight": PIN_WEIGHT, "pin": which}
         for which, pin in pins.items()
@@ -564,13 +590,17 @@ def solve_flight(
                 pass
         for which, miss in misses.items():
             if miss > PIN_BEND_WARN_M:
-                label = "起點" if which == "start" else "終點"
+                label = {"start": "起點", "end": "終點"}.get(which, "中間點")
                 warnings.append(
                     f"固定的{label} F{pin_frames[which]} 和其他 2D 點描述的弧線差 {miss * 100:.0f} cm，"
                     "軌跡已改成一定經過它；請確認這個點是對的"
                 )
+        positions = np.asarray([_obs_vec(point) for point in points])
+        speeds = np.linalg.norm(np.diff(positions, axis=0), axis=1) * fps
+        for point, speed in zip(points, np.r_[speeds[0], speeds]):
+            point["speed"] = float(speed)
         if not _points_are_sane(points):
-            raise ValueError("固定的頭尾點讓推算出的球速不合理，請確認固定點或範圍")
+            raise ValueError("固定點讓推算出的球速不合理，請確認固定點或範圍")
 
     by_frame = {p["frame"]: p for p in points}
     for p in points:
@@ -752,13 +782,19 @@ def _resolve_pins(payload: AnchorRefitPayload, observations: list[dict], traj_ro
     """
     pairwise_by_frame = {int(o["frame"]): o for o in observations}
     pins = {}
+    interior_frames = [pin.frame for pin in payload.interior_pins]
+    if len(interior_frames) != len(set(interior_frames)) or any(
+        not payload.start_frame < frame < payload.end_frame for frame in interior_frames
+    ):
+        raise ValueError("中間固定點必須在起終點之間，且影格不可重複")
     for which, frame, source in (
         ("start", payload.start_frame, payload.pin_start),
         ("end", payload.end_frame, payload.pin_end),
+        *((str(pin.frame), pin.frame, pin.source) for pin in payload.interior_pins),
     ):
         if source is None:
             continue
-        label = "起點" if which == "start" else "終點"
+        label = {"start": "起點", "end": "終點"}.get(which, "中間點")
         if source == "pairwise":
             point = pairwise_by_frame.get(int(frame))
             if point is None:
@@ -878,6 +914,7 @@ def anchor_refit_traj3d(match_id: int, payload: AnchorRefitPayload, db: Session 
                 "source": payload.source,
                 "pin_start": payload.pin_start,
                 "pin_end": payload.pin_end,
+                "interior_pins": [pin.model_dump() for pin in payload.interior_pins],
                 "metrics": solved["metrics"],
             },
             created_at=datetime.utcnow(),
