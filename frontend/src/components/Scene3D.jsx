@@ -12,7 +12,6 @@ import { useRallyBallData } from '../utils/useRallyBallData.js';
 import { scoreAtFrame } from '../utils/matchScore.js';
 import { buildSafePreviewSegments } from '../utils/trajectory3dPreview.js';
 import { buildRefitPolyline, isFrameInRange, normalizeRefitRange } from '../utils/trajAnchorRefit.js';
-import AnchorRefitPanel from './AnchorRefitPanel.jsx';
 const SHUTTLECOCK_OBJ_URL = '/models/shuttlecock/shuttlecock.obj';
 const SHUTTLECOCK_MODEL_SCALE = 0.016;
 const SHUTTLECOCK_HEAD_AXIS = new THREE.Vector3(0, 1, 0);
@@ -183,7 +182,7 @@ function PairwiseTrajectory({
 function RefitPointsLayer({
   points
 }) {
-  const repairMode = useAppStore(s => s.repairMode);
+  const repairMode = useAppStore(s => s.bottomView === 'projection2d');
   const trajRefit = useAppStore(s => s.trajRefit);
   const meta = useAppStore(s => s.trajRefitPreviewMeta);
   const setTrajRefitBound = useAppStore(s => s.setTrajRefitBound);
@@ -1121,12 +1120,30 @@ function MatchScoreboard() {
     </div>;
 }
 
+const replayRequests = new WeakMap();
+function loadReplay(segments, matchId, segment) {
+  let requests = replayRequests.get(segments);
+  if (!requests) {
+    requests = new Map();
+    replayRequests.set(segments, requests);
+  }
+  const key = [matchId,segment.id,segment.start_frame,segment.end_frame].join(':');
+  if (!requests.has(key)) {
+    const request = import('../api.js').then(({api}) =>
+      api.getSmplReplay(matchId, segment.start_frame, segment.end_frame)
+    ).catch(error => {
+      if (requests.get(key) === request) requests.delete(key);
+      throw error;
+    });
+    requests.set(key,request);
+    if (requests.size > 3) requests.delete(requests.keys().next().value);
+  }
+  return requests.get(key);
+}
+
 export default function Scene3D() {
   const matchId = useAppStore(s => s.matchId);
   const currentFrame = useAppStore(s => s.currentFrame);
-  const clearTrajSelection = useAppStore(s => s.clearTrajSelection);
-  const repairMode = useAppStore(s => s.repairMode);
-  const setRepairMode = useAppStore(s => s.setRepairMode);
   const activeCameraId = useAppStore(s => s.activeCameraId);
   const cameras = useAppStore(s => s.cameras) || [];
   const replaySegments = useAppStore(s => s.replaySegments) || [];
@@ -1163,15 +1180,12 @@ export default function Scene3D() {
     }
   }, [currentFrame, replaySegments, activeReplaySegment, activeReplaySegmentId, setActiveReplaySegment]);
   useEffect(() => {
-    if (!activeReplaySegment || smplReplayBySegmentId.has(activeReplaySegment.id)) return;
+    if (!showSmplReplay || matchId == null || !activeReplaySegment || smplReplayBySegmentId.has(activeReplaySegment.id)) return;
     let cancelled = false;
     setSmplReplayStatus('loading');
     (async () => {
       try {
-        const {
-          api
-        } = await import('../api.js');
-        const data = await api.getSmplReplay(matchId, activeReplaySegment.start_frame, activeReplaySegment.end_frame);
+        const data = await loadReplay(replaySegments,matchId,activeReplaySegment);
         if (cancelled) return;
         setSmplReplayData(activeReplaySegment.id, data);
         setSmplReplayStatus(data?.players?.length ? 'ready' : 'empty');
@@ -1188,7 +1202,17 @@ export default function Scene3D() {
     return () => {
       cancelled = true;
     };
-  }, [activeReplaySegment, matchId, smplReplayBySegmentId, setSmplReplayData]);
+  }, [activeReplaySegment, matchId, smplReplayBySegmentId, setSmplReplayData, replaySegments, showSmplReplay]);
+  useEffect(() => {
+    if (!showSmplReplay || matchId == null || !activeReplaySegment || !replayData?.players?.length) return;
+    const next = replaySegments.filter(s => s.start_frame > activeReplaySegment.start_frame)
+      .sort((a,b) => a.start_frame-b.start_frame)[0];
+    if (!next || smplReplayBySegmentId.has(next.id)) return;
+    const timer = setTimeout(() => {
+      if (!document.hidden) loadReplay(replaySegments,matchId,next).catch(() => {});
+    },650);
+    return () => clearTimeout(timer);
+  },[showSmplReplay,matchId,activeReplaySegment,replayData,replaySegments,smplReplayBySegmentId]);
 
   // Only surface the replay state while it is not simply working, so the
   // toolbar stays quiet in the normal case.
@@ -1213,16 +1237,10 @@ export default function Scene3D() {
                 {showPairwiseTrajectory && pairwiseStatus === 'ready' && !pairwisePoints.length && ' · 無資料'}
               </button>
 
-              <button type="button" onClick={() => {
-              if (repairMode) clearTrajSelection();
-              setRepairMode(!repairMode);
-            }} className={`px-3 py-1.5 font-semibold border-l border-zinc-800 ${repairMode ? 'bg-sky-900/40 text-sky-200' : 'text-zinc-300'}`} title="選一段範圍，用範圍內的 2D 重建點與標好的擊球格，以物理模型重算這段 3D 軌跡">
-                修復模式 {repairMode ? '開' : '關'}
-              </button>
             </div>
           </div>
 
-          {repairMode && <AnchorRefitPanel pairwisePoints={pairwisePoints} />}
+
         </div>
       </div>
 

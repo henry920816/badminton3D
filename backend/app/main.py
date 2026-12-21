@@ -435,6 +435,7 @@ def get_traj_2d_camera_grid(
     end_frame: int,
     db: Session = Depends(get_db),
     source: Ball2DSource = "original",
+    compact: bool = False,
 ):
     cameras_by_index, observations_by_frame = (
         load_pairwise_inputs(
@@ -447,13 +448,6 @@ def get_traj_2d_camera_grid(
         )
     )
 
-    grid = scan_2d_camera_grid(
-        cameras_by_index,
-        observations_by_frame,
-        start_frame,
-        end_frame,
-    )
-    # 可信原始 3D 優先；沒有獨立視角支持時退回雙錨點與多視角 2D。
     original_3d = {
         int(row.frame): {"x": row.x, "y": row.y, "z": row.z}
         for row in db.query(BallTraj).filter(
@@ -468,14 +462,32 @@ def get_traj_2d_camera_grid(
         int(hit.new_hit_frame if hit.new_hit_frame is not None else hit.hit_frame)
         for hit in db.query(Hit).filter(Hit.match_id == match_id)
     }
-    return attach_review_quality(
-        attach_temporal_evidence(attach_reference_3d(
+    if compact:
+        grid = [
+            {"frame": f, "cameras": [{"camera_index": idx} for idx in cameras_by_index]}
+            for f in range(start_frame, end_frame + 1)
+        ]
+    else:
+        grid = scan_2d_camera_grid(cameras_by_index, observations_by_frame, start_frame, end_frame)
+        grid = attach_temporal_evidence(attach_reference_3d(
             grid, cameras_by_index, observations_by_frame, original_3d,
-        ), observations_by_frame),
+        ), observations_by_frame)
+    rows = attach_review_quality(
+        grid,
         cameras_by_index, observations_by_frame, original_3d, hit_frames,
         hidden=hidden_corrections(db, match_id, start_frame, end_frame, source),
         context=review_context(db, match_id, start_frame, end_frame, observations_by_frame, source),
     )
+    if not compact:
+        return rows
+
+    from fastapi.responses import JSONResponse
+    fields = ("camera_index", "review_error_px", "review_status", "review_issue_kind",
+              "review_projection_kind", "review_manual_protected", "review_observed_2d",
+              "review_projected_2d")
+    for row in rows:
+        row["cameras"] = [{key: cell[key] for key in fields} for cell in row["cameras"]]
+    return JSONResponse(rows)
 
 
 MAX_PAIRWISE_FRAMES = 6000

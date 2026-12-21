@@ -1,3 +1,5 @@
+import { API_BASE } from '../config.js';
+import { recalled } from '../utils/videoLinks.js';
 import React, { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { useAppStore } from '../store.js';
@@ -31,7 +33,8 @@ export default function DatasetBootstrap({
         const currentMatchId = useAppStore.getState().matchId;
         const currentExists = datasets.some(dataset => dataset.match_id === currentMatchId);
         if (!currentExists) {
-          const firstMatchId = datasets[0]?.match_id ?? null;
+          const saved = recalled('badminton.lastMatch.' + API_BASE);
+          const firstMatchId = datasets.find(d => String(d.match_id) === saved)?.match_id ?? datasets[0]?.match_id ?? null;
           setMatchId(firstMatchId);
         }
       } catch (loadError) {

@@ -1,3 +1,5 @@
+import { API_BASE } from '../config.js';
+import { scopeFor, videoLinks } from '../utils/videoLinks.js';
 import Dataset2DFileTools from './Dataset2DFileTools.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
@@ -282,6 +284,7 @@ export default function DatasetBrowser({
     setNotice('');
     try {
       const result = await api.deleteDataset(selectedDataset.match_id);
+      videoLinks(scopeFor(API_BASE, selectedDataset.match_id), null).catch(() => {});
       if (selectedDataset.match_id === matchId) {
         resetSceneState();
         setMatchId(result.next_match_id ?? null);

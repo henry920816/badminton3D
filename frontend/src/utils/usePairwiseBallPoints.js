@@ -16,6 +16,26 @@ const consensusCache = createCache(api.getPairwiseBallPoints);
 const viewCache = createCache(api.getPairwiseViewPoints);
 const visibleCache = createCache(api.getBall2DVisibleRows);
 const labelsCache = createCache(api.getBall2DRangeLabels);
+// 停用重建顯示期間也要讓有改動的回合失效。
+const stopWatching = useAppStore.subscribe((state, previous) => {
+  if (state.matchId !== previous.matchId || state.cameras !== previous.cameras) {
+    for (const cache of [consensusCache,viewCache,visibleCache,labelsCache]) {
+      cache.entries.clear();
+      cache.refreshes.clear();
+    }
+  }
+  const tick = state.ball2DCorrectionTick;
+  if (!tick || tick === previous.ball2DCorrectionTick) return;
+  for (const [key,entry] of consensusCache.entries) {
+    if (entry.source === 'corrected' && entry.matchId === tick.matchId &&
+        tick.frame >= entry.startFrame && tick.frame <= entry.endFrame &&
+        (!state.showPairwiseTrajectory && state.bottomView !== 'projection2d')) {
+      consensusCache.entries.delete(key);
+    }
+  }
+});
+if (import.meta.hot) import.meta.hot.dispose(stopWatching);
+
 function loadCached(cache, matchId, startFrame, endFrame, revision, source) {
   const key = `${matchId}:${startFrame}:${endFrame}:${revision}:${source}`;
 
@@ -34,7 +54,7 @@ function loadCached(cache, matchId, startFrame, endFrame, revision, source) {
       entry.points = points || [];
       return entry.points;
     }).catch(err => {
-      cache.entries.delete(key);
+      if (cache.entries.get(key) === entry) cache.entries.delete(key);
       throw err;
     });
     cache.entries.set(key, entry);
@@ -50,8 +70,11 @@ function refreshFrame(cache, matchId, frame, source, seq) {
   const refreshKey = `${matchId}:${frame}:${source}:${seq}`;
   if (!cache.refreshes.has(refreshKey)) {
     if (cache.refreshes.size > 50) cache.refreshes.clear();
-    const request = cache.fetcher(matchId, frame, frame, source).then(rows => {
-      for (const entry of cache.entries.values()) {
+    const request = cache.fetcher(matchId, frame, frame, source).then(async rows => {
+      const affected = [...cache.entries.values()].filter(entry => entry.matchId === matchId &&
+        entry.source === source && frame >= entry.startFrame && frame <= entry.endFrame);
+      await Promise.allSettled(affected.map(entry => entry.request));
+      for (const entry of affected) {
         if (entry.points && entry.matchId === matchId && entry.source === source && frame >= entry.startFrame && frame <= entry.endFrame) {
           entry.points = [...entry.points.filter(point => point.frame !== frame), ...(rows || [])].sort((a, b) => a.frame - b.frame || (a.camera_index ?? 0) - (b.camera_index ?? 0));
           entry.request = Promise.resolve(entry.points);
@@ -143,6 +166,13 @@ function usePairwiseRequest(cache, matchId, startFrame, endFrame) {
  *
  * status：'idle' 沒有範圍、'loading'、'ready'、'error'。
  */
+export function preloadPairs(matchId,startFrame,endFrame,source) {
+  const state = useAppStore.getState();
+  if (state.matchId !== matchId || state.ball2DSource !== source ||
+      !(state.showPairwiseTrajectory || state.bottomView === 'projection2d')) return;
+  return loadCached(consensusCache,matchId,startFrame,endFrame,state.pairwiseRevision,source);
+}
+
 export function usePairwiseBallPoints(matchId, startFrame, endFrame) {
   return usePairwiseRequest(consensusCache, matchId, startFrame, endFrame);
 }

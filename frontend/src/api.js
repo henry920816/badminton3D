@@ -106,7 +106,7 @@ export const api = {
   // 以下讀 2D 標註的 API 都帶 source：'original' 只讀原始資料，
   // 'corrected' 把 2D 標註修正疊上去
   getTraj2D: (matchId, cameraIndex, start, end, source = 'original') => request(`/matches/${matchId}/traj2d?camera_index=${encodeURIComponent(cameraIndex)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&source=${encodeURIComponent(source)}`),
-  getTraj2DCameraGrid: (matchId, startFrame, endFrame, source = 'original') => request(`/matches/${matchId}/traj2d/camera-grid?start_frame=${encodeURIComponent(startFrame)}&end_frame=${encodeURIComponent(endFrame)}&source=${encodeURIComponent(source)}`),
+  getTraj2DCameraGrid: (matchId, startFrame, endFrame, source = 'original', compact = false) => request(`/matches/${matchId}/traj2d/camera-grid?start_frame=${encodeURIComponent(startFrame)}&end_frame=${encodeURIComponent(endFrame)}&source=${encodeURIComponent(source)}&compact=${compact}`),
   getPairwiseBallPoints: (matchId, startFrame, endFrame, source = 'original') => request(`/matches/${matchId}/traj2d/pairwise?start_frame=${encodeURIComponent(startFrame)}&end_frame=${encodeURIComponent(endFrame)}&source=${encodeURIComponent(source)}`),
   getPairwiseViewPoints: (matchId, startFrame, endFrame, source = 'original') => request(`/matches/${matchId}/traj2d/pairwise/views?start_frame=${encodeURIComponent(startFrame)}&end_frame=${encodeURIComponent(endFrame)}&source=${encodeURIComponent(source)}`),
   // 每一格哪些相機有看得見的 2D 標註，回傳 [{ frame, camera_index }]

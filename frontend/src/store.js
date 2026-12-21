@@ -198,6 +198,7 @@ export const useAppStore = create((set, get) => ({
   setMatchId: id => {
     set({
       matchId: id,
+      ...(id !== get().matchId ? { cameras: [], localVideoSrcMap: {}, playing: false } : {}),
       activeTraj3DVersion: null,
       traj3DPreviewPoints: [],
       trajRefitPreviewMeta: null,

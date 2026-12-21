@@ -1,4 +1,4 @@
-export function buildProjectionIssues(grid, minimumError = 50) {
+export function buildProjectionIssues(grid, minimumError = 50, inclusive = false) {
   const result = [];
   for (const row of grid || []) {
     for (const cell of row.cameras || []) {
@@ -12,7 +12,7 @@ export function buildProjectionIssues(grid, minimumError = 50) {
       else if (observed && kind === 'outside' && cell.review_issue_kind === 'outside_view') type = 'outside_view';
       else if (observed && kind === 'outside' && cell.review_issue_kind === 'missing_projection') type = 'missing_projection';
       else if (observed && kind === 'outside' && (!projection || (hasError && error >= 50))) type = 'outside_view';
-      else if (observed && projection && hasError && error > minimumError) type = 'large_error';
+      else if (observed && projection && hasError && (inclusive ? error >= minimumError : error > minimumError)) type = 'large_error';
       if (!type) continue;
       result.push({
         frame: Number(row.frame), cameraIndex: Number(cell.camera_index),
@@ -26,3 +26,7 @@ export function buildProjectionIssues(grid, minimumError = 50) {
   return result.sort((a, b) => rank[a.type] - rank[b.type] || (b.error ?? -1) - (a.error ?? -1) || a.frame - b.frame || a.cameraIndex - b.cameraIndex);
 }
 export const projectionIssueLabel = type => ({ missing_projection: '無有效投影、有 2D', outside_view: '3D 投影在視野外', large_error: '像素距離過大' }[type] || type);
+
+export function buildPixelIssues(rows, threshold = 100) {
+  return buildProjectionIssues(rows, threshold, true).filter(item => item.type === 'large_error');
+}

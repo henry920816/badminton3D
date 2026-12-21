@@ -146,7 +146,7 @@ export default function App() {
             }} className="absolute top-2 right-3 z-30 px-2 py-1 rounded border border-zinc-700 bg-zinc-900/85 hover:bg-zinc-800 text-[10px] text-zinc-300 hover:text-white backdrop-blur" title="放大 / 還原底部檢視">
                 {focusMode === 'bottom' ? '還原版面' : '專注底部'}
               </button>
-              {bottomView === 'projection2d' ? <React.Suspense fallback={<div className="p-5 text-sm text-zinc-300">正在載入 3D/2D 比對…</div>}><RenderErrorBoundary key="projection2d" onRecover={() => useAppStore.getState().setBottomView('timeline')}><ProjectionQualityPanel /></RenderErrorBoundary></React.Suspense> : bottomView === 'quality2d' ? <React.Suspense fallback={<div className="p-5 text-sm text-zinc-300">正在載入 2D標註檢查/修正…</div>}>
+              {bottomView === 'projection2d' ? <React.Suspense fallback={<div className="p-5 text-sm text-zinc-300">正在載入 3D 軌跡檢查和修正…</div>}><RenderErrorBoundary key="projection2d" onRecover={() => useAppStore.getState().setBottomView('timeline')}><ProjectionQualityPanel /></RenderErrorBoundary></React.Suspense> : bottomView === 'quality2d' ? <React.Suspense fallback={<div className="p-5 text-sm text-zinc-300">正在載入 2D標註檢查/修正…</div>}>
                   <RenderErrorBoundary key="quality2d" onRecover={() => useAppStore.getState().setBottomView('timeline')}>
                     <Quality2DPanel toolsRef={setEditorTools} detailsRef={setEditorDetails}
                       editorBusy={editorBusy} onBusyChange={setQualityBusy} />

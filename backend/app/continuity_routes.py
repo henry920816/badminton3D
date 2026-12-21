@@ -1,7 +1,8 @@
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from .continuity import continuity_points, combined_points
+from .continuity import continuity_points
+from .physics_2d import combined_with_physics, PADDING
 from .dataset_blue_cleanup import frame_chunks, rally_ranges, HISTORY_CHUNK
 from .db import get_db
 from .edit_history import add_history, make_batch, snapshot
@@ -20,7 +21,8 @@ def collect(db, match, rally_id, planner=continuity_points):
     cameras = cameras_by_index_for_match(match)
     actions = []
     for start, end in frame_chunks(rally_ranges(selected)):
-        lo, hi = max(0, start-4), end+4
+        padding = PADDING if planner is combined_with_physics else 4
+        lo, hi = max(0, start-padding), end+padding
         membership = {}
         for r in rallies:
             for f in range(max(lo, r.start_frame), min(hi, r.end_frame)+1):
@@ -29,7 +31,8 @@ def collect(db, match, rally_id, planner=continuity_points):
             BallPosition2DCorrection.match_id == match.id,
             BallPosition2DCorrection.frame >= lo, BallPosition2DCorrection.frame <= hi)}
         grid = _get_inputs(db, match, lo, hi)
-        actions.extend(planner(grid, cameras, membership, locked, start, end))
+        options = {"fps": match.fps} if planner is combined_with_physics else {}
+        actions.extend(planner(grid, cameras, membership, locked, start, end, **options))
     return sorted(actions, key=lambda a: (a['frame'], a['camera_index']))
 
 
@@ -80,13 +83,19 @@ def repair_once(match_id: int, rally_id: int | None = None, db: Session = Depend
         match = db.query(Match).filter(Match.id == match_id).with_for_update().first()
         if match is None:
             raise HTTPException(404, detail='找不到資料集')
-        actions = collect(db, match, rally_id, combined_points)
+        actions = collect(db, match, rally_id, combined_with_physics)
         if actions:
             write_actions(db, match_id, actions, '一鍵修正')
             db.commit()
         else:
             db.rollback()
-        return dict(points=len(actions), frames=len({a['frame'] for a in actions}),
+        return dict(hit_distractors=sum(a.get("kind") == "hit_distractor" for a in actions),
+                    physics_gaps=sum(a.get("kind") == "physics_gap" for a in actions),
+                    physics_jumps=sum(a.get("kind") == "physics_jump" for a in actions),
+                    aligned=sum(a.get("visibility", 1) and not a.get("kind") for a in actions),
+                    hidden=sum(not a.get("visibility", 1) for a in actions),
+                    continuity=sum(a.get("kind") in ("gap", "jump") for a in actions),
+                    points=len(actions), frames=len({a['frame'] for a in actions}),
                     rallies=len({a['rally_id'] for a in actions}))
     except Exception:
         db.rollback()

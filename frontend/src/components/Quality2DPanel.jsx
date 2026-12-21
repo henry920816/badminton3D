@@ -1,3 +1,6 @@
+import { issueDirection, shortcutAllowed } from '../utils/shortcuts.js';
+import { readGrid, clearGrid, useNearbyGrids } from '../utils/useRallyGrid.js';
+import { useGridRange } from '../utils/useGridRange.js';
 import Edit2DHistoryControls from './Edit2DHistoryControls.jsx';
 import { problemFrames, findProblem, frameMap, selectionFor, canAlign } from '../utils/problemFrames.mjs';
 import { refreshRange, replaceRange } from '../utils/reviewSync.mjs';
@@ -15,7 +18,7 @@ import { findBlueRun, isBlueCell } from '../utils/blueReviewSelection.js';
 import { getQualityCameraRows, qualityGridHit } from '../utils/qualityCameraRows.js';
 const ROW_HEIGHT_FALLBACK = 26;
 const MIN_ROW_HEIGHT = 16;
-const MIN_ZOOM_FRAMES = 10;
+
 const BLUE_HOLD_MS = 600;
 const POINTER_MOVE_LIMIT = 7;
 const AVAILABLE_CAMERA_MIN = 3;
@@ -92,7 +95,7 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
   const [scanError, setScanError] = useState('');
   const [autoRepairing, setAutoRepairing] = useState(false);
   const [autoRepairResult, setAutoRepairResult] = useState(null);
-  const [zoom, setZoom] = useState(null);
+
   const [extras, setExtras] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
 
@@ -110,7 +113,8 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
   const rallyId = currentRally?.id;
   const tick = ball2DSource === 'corrected' && ball2DCorrectionTick?.matchId === matchId
     ? ball2DCorrectionTick : null;
-  const scanKey = JSON.stringify([matchId, rallyId, start, end, ball2DSource, ball2DHistoryRevision, retry]);
+  const compact = !showXYZ && !show2DTrack;
+  const scanKey = JSON.stringify([matchId, rallyId, start, end, ball2DSource, ball2DHistoryRevision, retry, compact]);
   useEffect(() => {
     if (matchId == null || rallyId == null) {
       lastScan.current = null;
@@ -129,7 +133,7 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
     const run = async () => {
       try {
         if (end - start + 1 > MAX_CAMERA_GRID_FRAMES) throw new Error('此 Rally 超過 6000 幀');
-        const rows = await api.getTraj2DCameraGrid(matchId, first, last, ball2DSource);
+        const rows = await readGrid(matchId, first, last, ball2DSource, compact);
         if (cancelled) return;
         const next = replaceRange(partial ? previous.rows : rows, rows, first, last);
         lastScan.current = {key: scanKey, seq: tick?.seq || 0, rows: next};
@@ -149,27 +153,13 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
     return () => { cancelled = true; };
   }, [scanKey, tick, matchId, rallyId, start, end, ball2DSource]);
 
-  /*
-   * 換 Rally 時，
-   * 重設顯示範圍。
-   */
-  useEffect(() => {
-    setAutoRepairResult(null);
-    if (!currentRally) {
-      setZoom(null);
-      return;
-    }
-    setZoom({
-      start: currentRally.start_frame,
-      len: Math.max(1, currentRally.end_frame - currentRally.start_frame + 1)
-    });
-  }, [currentRally?.id]);
+  useEffect(() => { setAutoRepairResult(null); }, [currentRally?.id]);
 
   // 色塊以實際的回投像素誤差為準；原始 3D 經其他相機驗證時優先。
   // 儲存完整條目，滑鼠移動時也能顯示誤差來源與精確數值。
   const qualityByFrame = useMemo(() => frameMap(grid), [grid]);
   const selectedTrackCamera = sortedCameras.some(camera => Number(camera.index) === trackCameraIndex) ? trackCameraIndex : Number(sortedCameras[0]?.index ?? 0);
-  const trackPayloadSupported = grid.some(row => (row.cameras || []).some(camera => Object.prototype.hasOwnProperty.call(camera, 'track_observed_2d')));
+  const trackPayloadSupported = useMemo(() => grid.some(row => (row.cameras || []).some(camera => Object.prototype.hasOwnProperty.call(camera, 'track_observed_2d'))), [grid]);
   const trackRows = useMemo(() => show2DTrack ? buildBall2DTrackRows(grid, selectedTrackCamera) : [], [show2DTrack, grid, selectedTrackCamera]);
   const selectTrackCamera = cameraIndex => {
     setTrackCameraIndex(Number(cameraIndex));
@@ -184,11 +174,9 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
   // original-3D reprojection field. Otherwise "no field" looks like "no 3D".
   const missingProjectionApi = useMemo(() => grid.some(row => (row.cameras || []).some(entry => !Object.prototype.hasOwnProperty.call(entry, 'review_status'))), [grid]);
   const dataReady = Boolean(currentRally && loadedRallyId === currentRally.id && !scanning);
-  const rallyFrameCount = currentRally ? Math.max(1, currentRally.end_frame - currentRally.start_frame + 1) : 1;
-  const isZoomed = Boolean(zoom && currentRally && zoom.len < rallyFrameCount - 0.5);
-  const viewStartFrame = currentRally ? Math.max(currentRally.start_frame, Math.floor(zoom?.start ?? currentRally.start_frame)) : 0;
-  const viewFrameCount = currentRally ? Math.max(1, Math.min(rallyFrameCount, Math.round(zoom?.len ?? rallyFrameCount))) : 1;
-  const viewEndFrame = currentRally ? Math.min(currentRally.end_frame, viewStartFrame + viewFrameCount - 1) : 0;
+  useNearbyGrids(matchId,rallies,rallyId,ball2DSource,dataReady);
+  const {start:viewStartFrame, end:viewEndFrame, count:viewFrameCount, isZoomed, setZoom, resetZoom} =
+    useGridRange(canvasRef, matchId, currentRally);
   const counts = useMemo(() => {
     const values = bands.map(() => 0);
     for (let f = viewStartFrame; f <= viewEndFrame; f++) {
@@ -204,16 +192,6 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
   const rowCount = sortedCameras.length;
   const totalRows = rowCount;
   const rowHeight = size.height > 0 ? size.height / Math.max(1, totalRows) : ROW_HEIGHT_FALLBACK;
-  const resetZoom = () => {
-    if (!currentRally) {
-      return;
-    }
-    setZoom({
-      start: currentRally.start_frame,
-      len: rallyFrameCount
-    });
-  };
-
   const activeId = useAppStore(state => state.activeCameraId);
   const active = sortedCameras.find(camera => camera.id === activeId);
   const [single, setSingle] = useState(false);
@@ -256,7 +234,7 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
         setNavNote(`檢查 Rally #${rally.rally_index}…`);
         const first = rally.start_frame, last = rally.end_frame;
         if (last - first + 1 > MAX_CAMERA_GRID_FRAMES) throw new Error(`Rally #${rally.rally_index} 超過 6000 幀`);
-        const rows = await api.getTraj2DCameraGrid(matchId, first, last, ball2DSource);
+        const rows = await readGrid(matchId, first, last, ball2DSource);
         replaceRange([], rows, first, last);
         return problemFrames(frameMap(rows), sortedCameras);
       }, valid);
@@ -283,11 +261,10 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
   };
   useEffect(() => {
     const key = event => {
-      if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey ||
-          event.target?.closest?.('input,textarea,select,[contenteditable=true]')) return;
-      if (!['[', ']'].includes(event.key) || busy) return;
+      const direction = issueDirection(event);
+      if (!direction || !shortcutAllowed(event) || busy || event.repeat) return;
       event.preventDefault();
-      jumpProblem(event.key === '[' ? -1 : 1);
+      jumpProblem(direction);
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
@@ -337,8 +314,10 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
       if (result.points) store.refreshAfter2DHistory();
       else if (store.ball2DSource !== 'corrected') store.setBall2DSource('corrected');
       else setRetry(n => n + 1);
+      const summary = result.physics_gaps == null ? '' :
+        ` · 物理補點 ${result.physics_gaps}、跳點 ${result.physics_jumps}、擊球附近誤標 ${result.hit_distractors ?? 0}、投影對齊 ${result.aligned}、短段修正 ${result.continuity}、隱藏 ${result.hidden}`;
       setAutoRepairResult({ message: result.points
-        ? `已檢查全部 Rally · 修正 ${result.rallies} 個 Rally、${result.frames} 幀、${result.points} 個標註，可按「上一步」整批復原`
+        ? `已檢查全部 Rally · 修正 ${result.rallies} 個 Rally、${result.frames} 幀、${result.points} 個標註${summary}，可按「上一步」整批復原`
         : `已檢查全部 Rally · 沒有可自動修正的標註` });
     } catch (error) {
       if (useAppStore.getState().matchId === matchId) setAutoRepairResult({error: error.message});
@@ -522,42 +501,6 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
     const hit = cellAtPointer(event.clientX, event.clientY);
     if (hit?.blue) void hideBlueFrames(hit.cameraIndex, [hit.frame]);
   };
-  const handleWheel = event => {
-    if (!currentRally || !zoom) {
-      return;
-    }
-    event.preventDefault();
-    const canvas = canvasRef.current;
-    if (!canvas) {
-      return;
-    }
-    const rect = canvas.getBoundingClientRect();
-    const ratioX = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    const rallyStart = currentRally.start_frame;
-    const rallyEnd = currentRally.end_frame;
-    const maxLen = rallyEnd - rallyStart + 1;
-    setZoom(previous => {
-      const cursorFrame = previous.start + ratioX * previous.len;
-      if (event.shiftKey) {
-        const zoomFactor = event.deltaY > 0 ? 1.1 : 0.9;
-        const nextLen = Math.min(maxLen, Math.max(MIN_ZOOM_FRAMES, previous.len * zoomFactor));
-        let nextStart = cursorFrame - ratioX * nextLen;
-        nextStart = Math.max(rallyStart, Math.min(nextStart, rallyEnd - nextLen + 1));
-        return {
-          start: nextStart,
-          len: nextLen
-        };
-      }
-      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-      const panFrames = delta / Math.max(1, rect.width) * previous.len;
-      let nextStart = previous.start + panFrames;
-      nextStart = Math.max(rallyStart, Math.min(nextStart, rallyEnd - previous.len + 1));
-      return {
-        start: nextStart,
-        len: previous.len
-      };
-    });
-  };
   const goToRallyByIndex = targetIndex => {
     const sorted = [...rallies].sort((first, second) => first.start_frame - second.start_frame);
     if (sorted.length === 0) {
@@ -613,7 +556,7 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
   return <div className="h-full w-full min-h-0 min-w-0 flex flex-col bg-zinc-950 overflow-y-auto">
       <div className="qc-head shrink-0 flex items-center gap-1.5 border-b border-zinc-800 bg-zinc-950 min-w-0 overflow-x-auto whitespace-nowrap">
         <div className="flex bg-zinc-900 border border-zinc-800 rounded-md overflow-hidden shrink-0">
-          {[['timeline', 'TIMELINE'], ['quality2d', '2D標註檢查/修正'], ['projection2d', '3D/2D 比對']].map(([id, label]) => <button key={id} type="button" onClick={() => setBottomView(id)} className={`
+          {[['timeline', 'TIMELINE'], ['quality2d', '2D標註檢查/修正'], ['projection2d', '3D 軌跡檢查和修正']].map(([id, label]) => <button key={id} type="button" onClick={() => setBottomView(id)} className={`
                   px-3
                   py-1
                   text-xs
@@ -640,11 +583,11 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
         </div>
         <Edit2DHistoryControls disabled={writing || editorBusy || finding} onBusyChange={setHistoryBusy} />
 
-        {scanError && <button type="button" className="text-xs text-amber-300" onClick={() => setRetry(n => n + 1)}>重新掃描</button>}
+        {scanError && <button type="button" className="text-xs text-amber-300" onClick={() => { clearGrid(); setRetry(n => n + 1); }}>重新掃描</button>}
         {currentRally && <fieldset disabled={finding || locked || scanning}
           className="flex items-center shrink-0 gap-2 text-xs">
           <button type="button" className="font-semibold bg-zinc-100 text-zinc-950 hover:bg-white px-3 py-1 rounded disabled:opacity-50"
-            onClick={repairOnce} title="修正本資料集全部 Rally 的所有相機，可按一次上一步復原">
+            onClick={repairOnce} title="檢查全部 Rally。用其他視角及物理模型驗證 1–10 幀的跳點與缺幀，只寫入 2D 修正層，可整批復原">
             {autoRepairing ? '全場修正中…' : '一鍵修正全部 Rally'}
           </button>
         </fieldset>}
@@ -736,7 +679,7 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
       </div>
 
       {showGuide && <div id="quality-operation-guide" className="shrink-0 border-b border-sky-900/60 bg-sky-950/20 px-4 py-2 text-xs text-sky-100 leading-5" role="note">
-        選「2D 修正」後在影片點球即可儲存。選「多視角修復」可從多台相機重建 3D，確認後會寫入 3D，請用「復原此次修復」還原。按 [ 或 ] 跨 Rally 跳轉問題幀，會自動選取影格和誤差最大的視角。對齊會把當前幀的可見 2D 點移到畫面內的 3D 投影，包含低於 100 px 的點，不更動 3D。色格顯示 2D 標註與 3D 投影的距離。低於 100 px 不標色，缺少有效誤差顯示深灰。按「一鍵修正全部 Rally」會處理目前資料集內所有回合及相機。按一次「上一步」可整批復原。切換「原始／修正後」可比對結果。單擊格子跳到對應影格，雙擊可移除的標註可刪除單點，長按可移除連續區段。Shift + 滾輪縮放，滾輪平移。
+        選「2D 修正」後在影片點球即可儲存。選「多視角修復」可從多台相機重建 3D，確認後會寫入 3D，請用「復原此次修復」還原。按 [ 或 ] 跨 Rally 跳轉問題幀，會自動選取影格和誤差最大的視角。對齊會把當前幀的可見 2D 點移到畫面內的 3D 投影，包含低於 100 px 的點，不更動 3D。色格顯示 2D 標註與 3D 投影的距離。低於 100 px 不標色，缺少有效誤差顯示深灰。按「一鍵修正全部 Rally」會檢查全部相機，以其他視角重建前後各 5 幀，再用重力與空氣阻力推算 1–10 幀的跳點或缺幀。擊球附近若連續 2–10 幀誤標在遠處同一位置，且前後正常、其他相機支持，會逐幀對齊 3D 投影。缺少 3D 不會直接隱藏 2D 點。按一次「上一步」可整批復原。切換「原始／修正後」可比對結果。單擊格子跳到對應影格，雙擊可移除的標註可刪除單點，長按可移除連續區段。Shift + 滾輪縮放，滾輪平移。
       </div>}
       <div className="flex-1 min-h-[115px] min-w-0 flex flex-col gap-1 px-2 py-1 bg-[#09090b] overflow-hidden">
         {!currentRally ? <div className="flex-1 flex items-center justify-center text-xs text-zinc-600">
@@ -754,7 +697,7 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
 
 
                   <div ref={wrapRef} className="flex-1 min-w-0 relative border border-zinc-800 rounded-r-md overflow-hidden bg-zinc-950">
-                    <canvas ref={canvasRef} className="absolute inset-0 w-full h-full block" onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={stopDragging} onPointerCancel={stopDragging} onDoubleClick={handleDoubleClick} onContextMenu={event => event.preventDefault()} onWheel={handleWheel} style={{
+                    <canvas ref={canvasRef} className="absolute inset-0 w-full h-full block" onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={stopDragging} onPointerCancel={stopDragging} onDoubleClick={handleDoubleClick} onContextMenu={event => event.preventDefault()} style={{
               cursor: 'crosshair',
               touchAction: 'none'
             }} />
@@ -767,7 +710,7 @@ export default function Quality2DPanel({ toolsRef, detailsRef, editorBusy, onBus
                   </div>
                 </div>
 
-                {show2DTrack && dataReady && !trackPayloadSupported && <div className="shrink-0 rounded border border-amber-700/70 px-3 py-2 text-xs text-amber-300">
+                {show2DTrack && dataReady && !compact && !trackPayloadSupported && <div className="shrink-0 rounded border border-amber-700/70 px-3 py-2 text-xs text-amber-300">
                     2D 軌跡需要新版後端：camera-grid 尚未回傳 track_observed_2d。
                     請同時套用更新包的 backend，重新建置 Docker，然後刷新頁面。
                   </div>}

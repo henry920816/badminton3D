@@ -1,11 +1,13 @@
+import { handleShortcut } from '../utils/shortcuts.js';
+import VideoPicker from './VideoPicker.jsx';
 import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../store.js';
 import { API_BASE } from '../config.js';
 import { drawProjectionOverlay, getImagePointFromPointer, getObjectContainRect } from '../utils/drawProjectionOverlay.js';
 import { api } from '../api.js';
-import { useRallyBallData } from '../utils/useRallyBallData.js';
-import { useBall2DVisibleRows, useBall2DRangeLabels } from '../utils/usePairwiseBallPoints.js';
+import { useRallyFrameRange } from '../utils/useRallyBallData.js';
+import { useBall2DRangeLabels } from '../utils/usePairwiseBallPoints.js';
 import { computeEpipolarGuide } from '../utils/epipolarGuide.js';
 import { useCorrection2DReferences } from '../utils/useCorrection2DReferences.js';
 import Ball2DCorrectionPanel from './Ball2DCorrectionPanel.jsx';
@@ -48,18 +50,6 @@ function resolveVideoUrl(url) {
   }
   return url;
 }
-function detectCameraIdFromFileName(fileName) {
-  const name = String(fileName || '').toLowerCase();
-  const simpleMatch = name.match(/^([0-9])\.mp4$/);
-  if (simpleMatch) {
-    return `cam${simpleMatch[1]}`;
-  }
-  const cameraMatch = name.match(/(?:cam|camera)[_-]?([0-9])\.mp4$/);
-  if (cameraMatch) {
-    return `cam${cameraMatch[1]}`;
-  }
-  return null;
-}
 function getCameraVideoTime(globalFrame, globalFps, camera) {
   const cameraFps = camera?.fps || globalFps || 50;
   const offsetFrame = camera?.offset_frame || 0;
@@ -93,7 +83,7 @@ export default function VideoPanel({ editorTools, editorDetails, onBusyChange, q
   const videoRef = useRef(null);
   const overlayCanvasRef = useRef(null);
   const syncFromVideoRef = useRef(false);
-  const previousLocalUrlsRef = useRef({});
+
   const lastVideoDrivenFrameRef = useRef(null);
   const ball2DInflightRef = useRef(new Set());
   const matchId = useAppStore(state => state.matchId);
@@ -106,29 +96,18 @@ export default function VideoPanel({ editorTools, editorDetails, onBusyChange, q
   const setCameraHasBall2D = useAppStore(state => state.setCameraHasBall2D);
   const currentFrame = useAppStore(state => state.currentFrame);
 
-  // 和 3D 場景同一份擊球結果（兩兩重建點有快取，不會多打一次後端）
-  const {
-    contacts: ballContacts,
-    startFrame: rallyStartFrame,
-    endFrame: rallyEndFrame
-  } = useRallyBallData();
-
-  // 這個 rally 每一格哪些相機有 2D 標註，相機按鈕用來上色
-  const ball2DVisible = useBall2DVisibleRows(matchId, rallyStartFrame, rallyEndFrame);
-  // 範圍內有座標的原始／修正後 2D 標註，供跨視角極線參考。
+  const {startFrame:rallyStartFrame, endFrame:rallyEndFrame} = useRallyFrameRange();
+  // 相機按鈕與極線共用同一份可見標註。
   const rangeLabels = useBall2DRangeLabels(matchId, rallyStartFrame, rallyEndFrame);
   const camerasWith2DByFrame = useMemo(() => {
     const byFrame = new Map();
-    for (const row of ball2DVisible.points || []) {
+    for (const row of rangeLabels.points || []) {
       if (!byFrame.has(row.frame)) byFrame.set(row.frame, new Set());
       byFrame.get(row.frame).add(Number(row.camera_index));
     }
     return byFrame;
-  }, [ball2DVisible.points]);
+  }, [rangeLabels.points]);
 
-  // 這一格是不是某次擊球「球速或方向改變前的最後一個點」，
-  // 也就是球拍拍面中心要對準的那一格
-  const isLastFrameBeforeHit = useMemo(() => ballContacts.some(contact => contact.lastFrameBefore === currentFrame), [ballContacts, currentFrame]);
   const setCurrentFrame = useAppStore(state => state.setCurrentFrame);
   const setCurrentTime = useAppStore(state => state.setCurrentTime);
   const trajectoryMap = useAppStore(state => state.trajByFrame);
@@ -151,7 +130,7 @@ export default function VideoPanel({ editorTools, editorDetails, onBusyChange, q
   const playbackRate = useAppStore(state => state.playbackRate) || 1;
   const previewRange = useAppStore(state => state.previewRange);
   const localVideoSrcMap = useAppStore(state => state.localVideoSrcMap);
-  const setLocalVideoSrcMap = useAppStore(state => state.setLocalVideoSrcMap);
+
   const [showProjection, setShowProjection] = useState(true);
   const [showBall2D, setShowBall2D] = useState(true);
 
@@ -543,47 +522,6 @@ export default function VideoPanel({ editorTools, editorDetails, onBusyChange, q
       }
     })();
   }, [matchId, activeVideoIdentity, videoReadyIdentity, activeCamera, hasBall2DCameraLoaded, upsertBall2DPoints, markBall2DCameraLoaded, ball2DSource, ball2DHistoryRevision]);
-  const pickLocalFiles = files => {
-    const selectedFiles = Array.from(files || []);
-    if (selectedFiles.length === 0) {
-      return;
-    }
-    const nextSourceMap = {
-      ...localVideoSrcMap
-    };
-    const previousUrls = {
-      ...previousLocalUrlsRef.current
-    };
-    for (const file of selectedFiles) {
-      const cameraId = detectCameraIdFromFileName(file.name);
-      if (!cameraId) {
-        continue;
-      }
-      const cameraExists = safeCameras.some(camera => camera.id === cameraId);
-      if (!cameraExists) {
-        continue;
-      }
-      const nextUrl = URL.createObjectURL(file);
-      const previousUrl = previousUrls[cameraId];
-      if (typeof previousUrl === 'string' && previousUrl.startsWith('blob:')) {
-        try {
-          URL.revokeObjectURL(previousUrl);
-        } catch {
-          // Ignore invalid old object URLs.
-        }
-      }
-      nextSourceMap[cameraId] = nextUrl;
-      previousUrls[cameraId] = nextUrl;
-    }
-    previousLocalUrlsRef.current = previousUrls;
-    setLocalVideoSrcMap(nextSourceMap);
-    const firstValidCameraId = selectedFiles.map(file => detectCameraIdFromFileName(file.name)).find(cameraId => cameraId && safeCameras.some(camera => camera.id === cameraId));
-    if (firstValidCameraId) {
-      setActiveCamera(firstValidCameraId);
-      setSceneCameraTarget(firstValidCameraId);
-    }
-    setPlaying(false);
-  };
   const switchCamera = cameraId => {
     setFullCourtPairId(null);
     setActiveCamera(cameraId);
@@ -725,57 +663,10 @@ export default function VideoPanel({ editorTools, editorDetails, onBusyChange, q
     syncFromVideoRef.current = false;
   };
   useEffect(() => {
-    const handleKeyDown = event => {
-      const tagName = event.target?.tagName?.toLowerCase();
-      if (tagName === 'input' || tagName === 'textarea' || event.target?.isContentEditable) {
-        return;
-      }
-      if (event.code === 'Space') {
-        event.preventDefault();
-        if (repair2DMode) {
-          setPlaying(false);
-        } else {
-          togglePlaying();
-        }
-        return;
-      }
-      const keyToCameraIndex = {
-        Digit0: 0,
-        Digit1: 1,
-        Digit2: 2,
-        Digit3: 3,
-        Digit4: 4,
-        Digit5: 5,
-        Digit6: 6,
-        Digit7: 7,
-        Digit8: 8,
-        Digit9: 9
-      };
-      if (Object.prototype.hasOwnProperty.call(keyToCameraIndex, event.code)) {
-        const cameraIndex = keyToCameraIndex[event.code];
-        const camera = safeCameras.find(item => item.index === cameraIndex || item.id === `cam${cameraIndex}`);
-        if (camera) {
-          event.preventDefault();
-          switchCamera(camera.id);
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [togglePlaying, safeCameras, repair2DMode, setPlaying]);
-  useEffect(() => () => {
-    Object.values(previousLocalUrlsRef.current).forEach(url => {
-      if (typeof url === 'string' && url.startsWith('blob:')) {
-        try {
-          URL.revokeObjectURL(url);
-        } catch {
-          // Ignore cleanup errors.
-        }
-      }
-    });
-  }, []);
+    const onKey = e => handleShortcut(e, useAppStore.getState(), switchCamera, repair2DMode);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [repair2DMode, setActiveCamera, setSceneCameraTarget]);
   const resetRepair2DWork = (frame = currentFrame) => {
     setRepair2DFrame(frame);
     setRepair2DObservations({});
@@ -979,15 +870,7 @@ export default function VideoPanel({ editorTools, editorDetails, onBusyChange, q
         })}
         </div>
 
-        <label className="inline-flex items-center shrink-0">
-          <span className="px-3 py-1 text-xs text-white bg-zinc-700 hover:bg-zinc-600 rounded cursor-pointer">
-            選擇 0-9.mp4
-          </span>
-
-          <input type="file" accept="video/*" multiple onChange={event => {
-          pickLocalFiles(event.target.files);
-        }} className="hidden" />
-        </label>
+        <VideoPicker key={matchId} matchId={matchId} onCamera={switchCamera} />
       </div>
 
       <div className="flex-1 flex items-center justify-center bg-black min-h-0 overflow-hidden relative">

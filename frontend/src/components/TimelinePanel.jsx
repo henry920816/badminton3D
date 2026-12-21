@@ -267,8 +267,6 @@ export default function TimelinePanel() {
   const bottomView = useAppStore(s => s.bottomView);
   const setBottomView = useAppStore(s => s.setBottomView);
   const selection = useAppStore(s => s.selection);
-  const setSelectionIn = useAppStore(s => s.setSelectionIn);
-  const setSelectionOut = useAppStore(s => s.setSelectionOut);
   const setSelectionRange = useAppStore(s => s.setSelectionRange);
   const clearSelection = useAppStore(s => s.clearSelection);
   const [dimensions, setDimensions] = useState({
@@ -479,53 +477,6 @@ export default function TimelinePanel() {
       scrollBarRef.current.scrollLeft = scrollLeft;
     }
   }, [scrollLeft]);
-  useEffect(() => {
-    const onKey = e => {
-      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
-      if (e.key === 'i' || e.key === 'I') setSelectionIn();
-      if (e.key === 'o' || e.key === 'O') setSelectionOut();
-      if (e.key === 'Escape') {
-        clearSelection();
-        setActiveItem(null, null);
-      }
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        const isRight = e.key === 'ArrowRight';
-        if (activeItem?.type === 'rally') {
-          e.preventDefault();
-          const sorted = [...rallies].sort((a, b) => a.start_frame - b.start_frame);
-          const idx = sorted.findIndex(r => r.id === activeItem.id);
-          if (idx !== -1) {
-            const nextIdx = idx + (isRight ? 1 : -1);
-            if (nextIdx >= 0 && nextIdx < sorted.length) {
-              const r = sorted[nextIdx];
-              const s = r.start_frame / fps;
-              setSelectionRange(s, r.end_frame / fps);
-              setCurrentTime(s);
-              setActiveItem('rally', r.id);
-              ensureTimeVisible(s);
-            }
-          }
-        } else if (activeItem?.type === 'hit') {
-          e.preventDefault();
-          const hit = hits.find(h => h.id === activeItem.id);
-          if (hit) {
-            const frame = hit.new_hit_frame ?? hit.hit_frame;
-            const newFrame = frame + (isRight ? 1 : -1);
-            updateHit(hit.id, {
-              new_hit_frame: newFrame
-            });
-            setCurrentTime(newFrame / fps);
-          }
-        } else {
-          e.preventDefault();
-          const step = 1 / fps;
-          setCurrentTime(Math.max(0, currentTime + (isRight ? step : -step)));
-        }
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [activeItem, rallies, hits, currentTime, fps, clearSelection, setActiveItem, setSelectionIn, setSelectionOut, setSelectionRange, updateHit, setCurrentTime]);
   useEffect(() => {
     if (!isScrubbing && !draggingHit && !isPanning && playing) {
       ensureTimeVisible(currentTime);
@@ -1186,7 +1137,7 @@ export default function TimelinePanel() {
       <div className="h-[42px] shrink-0 pl-3 pr-[104px] flex items-center gap-3 border-b border-zinc-800 bg-zinc-950 z-20 min-w-0 overflow-hidden">
         <div className="flex flex-1 basis-0 items-center gap-2 min-w-0">
           <div className="flex bg-zinc-900 border border-zinc-800 rounded-md p-0.5 gap-0.5 shrink-0">
-            {[['timeline', 'Timeline'], ['quality2d', '2D標註檢查/修正'], ['projection2d', '3D/2D 比對']].map(([id, label]) => <button key={id} type="button" onClick={() => setBottomView(id)} className={`h-6 px-2.5 rounded text-[11px] font-semibold transition-colors ${bottomView === id ? 'bg-zinc-700 text-zinc-50' : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800'}`}>
+            {[['timeline', 'Timeline'], ['quality2d', '2D標註檢查/修正'], ['projection2d', '3D 軌跡檢查和修正']].map(([id, label]) => <button key={id} type="button" onClick={() => setBottomView(id)} className={`h-6 px-2.5 rounded text-[11px] font-semibold transition-colors ${bottomView === id ? 'bg-zinc-700 text-zinc-50' : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800'}`}>
                 {label}
               </button>)}
           </div>

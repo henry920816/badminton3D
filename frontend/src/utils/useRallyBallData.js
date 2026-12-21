@@ -49,8 +49,8 @@ export function useRallyFrameRange() {
     // 使用者拉了 in/out 就以選取範圍為準
     if (inTime != null && outTime != null) {
       return {
-        startFrame: Math.max(0, Math.floor(Math.min(inTime, outTime) * fps)),
-        endFrame: Math.max(0, Math.ceil(Math.max(inTime, outTime) * fps))
+        startFrame: Math.max(0, Math.floor(Math.min(inTime, outTime) * fps + 1e-8)),
+        endFrame: Math.max(0, Math.ceil(Math.max(inTime, outTime) * fps - 1e-8))
       };
     }
     const sortedRallies = [...rallies].sort((first, second) => first.start_frame - second.start_frame);
@@ -82,7 +82,8 @@ export function useRallyBallData() {
     endFrame
   } = useRallyFrameRange();
   const points = useMemo(() => collectRangePoints(trajByFrame, startFrame, endFrame), [trajByFrame, startFrame, endFrame]);
-  const pairwise = usePairwiseBallPoints(matchId, startFrame, endFrame);
+  const needsPairs = useAppStore(s => s.showPairwiseTrajectory || s.bottomView === 'projection2d');
+  const pairwise = usePairwiseBallPoints(needsPairs ? matchId : null, startFrame, endFrame);
 
   // 3D 場景畫的兩兩重建軌跡也用這一批，看到的就是擊球偵測看到的
   const pairwisePoints = useMemo(() => (pairwise.points || []).filter(point => point.pair_count >= MIN_PAIRWISE_PAIRS && isInsideCourt(point)), [pairwise]);

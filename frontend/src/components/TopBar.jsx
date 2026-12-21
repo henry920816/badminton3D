@@ -3,7 +3,7 @@ import { useAppStore } from '../store.js';
 import DatasetBrowser from './DatasetBrowser.jsx';
 import DatasetUploadButton from './DatasetUploadButton.jsx';
 import DatasetExportButton from './DatasetExportButton.jsx';
-const SHORTCUTS = [['Space', '播放 / 暫停'], ['← / →', '逐幀移動；選取 Rally / Hit 時依情境操作'], ['0～9', '切換相機視角'], ['I / O', '設定選取範圍 In / Out'], ['Esc', '清除目前選取'], ['Shift + 拖曳', '在 Timeline 建立範圍'], ['Shift + N / P', '跳到下一個 / 上一個異常區段'], ['2D標註檢查/修正 · 單擊', '選取影格並定位到影片'], ['2D標註檢查/修正 · 雙擊可移除格', '移除選取的錯誤 2D 標註'], ['2D標註檢查/修正 · 長按可移除格', '移除連續可移除區段'], ['Shift + 滾輪', '縮放2D標註檢查/修正時間範圍']];
+const SHORTCUTS = [['Space', '播放 / 暫停'], ['← / →', '各頁逐幀移動，時間軸選取 Rally / Hit 時切換回合或移動擊球點'], ['0～9', '切換相機視角'], ['I / O', '設定選取範圍 In / Out'], ['Esc', '清除目前選取'], ['Shift + 拖曳', '在 Timeline 建立範圍'], ['[ / ] 或 Shift + P / N', '跳到上一個 / 下一個異常'], ['2D標註檢查/修正 · 單擊', '選取影格並定位到影片'], ['2D標註檢查/修正 · 雙擊可移除格', '移除選取的錯誤 2D 標註'], ['2D標註檢查/修正 · 長按可移除格', '移除連續可移除區段'], ['Shift + 滾輪', '縮放2D標註檢查/修正時間範圍']];
 export default function TopBar() {
   const matchId = useAppStore(state => state.matchId);
   const mainView = useAppStore(state => state.mainView);
