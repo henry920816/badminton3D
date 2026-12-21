@@ -93,7 +93,7 @@ export default function ProjectionQualityPanel() {
         }
         if (!cancelled) setRows(next);
       } catch (e) {
-        if (!cancelled) setError(e?.message || '品質檢查載入失敗');
+        if (!cancelled) setError(e?.message || '2D標註檢查/修正載入失敗');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -319,7 +319,7 @@ export default function ProjectionQualityPanel() {
   return <div className="h-full w-full min-h-0 min-w-0 flex flex-col bg-zinc-950 text-zinc-100">
     <div className="min-h-[42px] py-1 pl-3 pr-[104px] shrink-0 flex items-center gap-3 border-b border-zinc-800 min-w-0 overflow-x-auto">
       <div className="flex bg-zinc-900 border border-zinc-800 rounded-md overflow-hidden shrink-0">
-        {[['timeline','TIMELINE'],['quality2d','品質檢查'],['projection2d','3D/2D 比對']].map(([id, label]) => <button key={id} type="button" onClick={() => setBottomView(id)} className={tabStyle(id === 'projection2d')}>{label}</button>)}
+        {[['timeline','TIMELINE'],['quality2d','2D標註檢查/修正'],['projection2d','3D/2D 比對']].map(([id, label]) => <button key={id} type="button" onClick={() => setBottomView(id)} className={tabStyle(id === 'projection2d')}>{label}</button>)}
       </div>
 
       <span className="text-xs text-zinc-400 truncate hidden xl:inline">{currentRally ? `Rally #${currentRally.rally_index} · frame ${start}–${end}` : '請先選擇 Rally'}</span>
@@ -358,3 +358,4 @@ export default function ProjectionQualityPanel() {
     </div>
   </div>;
 }
+

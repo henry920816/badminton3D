@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from .db import engine, get_db
 from .dataset_routes import router as dataset_upload_router
 from .dataset_blue_cleanup import router as dataset_blue_cleanup_router
+from .continuity_routes import router as continuity_router
 from .dataset_red_cleanup import router as dataset_red_cleanup_router
 from .dataset_2d_files import router as dataset_2d_files_router
 from .dataset_export import router as dataset_export_router
@@ -68,6 +69,7 @@ app.include_router(
 app.include_router(review_repair_router)
 app.include_router(dataset_blue_cleanup_router)
 app.include_router(dataset_red_cleanup_router)
+app.include_router(continuity_router)
 app.include_router(dataset_2d_files_router)
 app.include_router(dataset_export_router)
 app.include_router(edit_history_router)
@@ -461,7 +463,7 @@ def get_traj_2d_camera_grid(
         )
     }
     from .quality2d_temporal import attach_temporal_evidence
-    from .quality_review import attach_review_quality
+    from .quality_review import hidden_corrections, review_context, attach_review_quality
     hit_frames = {
         int(hit.new_hit_frame if hit.new_hit_frame is not None else hit.hit_frame)
         for hit in db.query(Hit).filter(Hit.match_id == match_id)
@@ -471,6 +473,8 @@ def get_traj_2d_camera_grid(
             grid, cameras_by_index, observations_by_frame, original_3d,
         ), observations_by_frame),
         cameras_by_index, observations_by_frame, original_3d, hit_frames,
+        hidden=hidden_corrections(db, match_id, start_frame, end_frame, source),
+        context=review_context(db, match_id, start_frame, end_frame, observations_by_frame, source),
     )
 
 
@@ -737,5 +741,6 @@ def get_traj_2d_pairwise_views(
             )
 
     return results
+
 
 

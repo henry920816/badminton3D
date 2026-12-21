@@ -22,7 +22,7 @@ function formatAnomalyKind(kind) {
   if (kind === 'missing') return '缺失資料';
   return kind || '異常';
 }
-export default function RightDock() {
+export default function RightDock({ onCollapse }) {
   const activeItem = useAppStore(s => s.activeItem);
   const hits = useAppStore(s => s.hits);
   const anomalies = useAppStore(s => s.anomalies);
@@ -31,7 +31,6 @@ export default function RightDock() {
   const currentFrame = useAppStore(s => s.currentFrame);
   const updateHit = useAppStore(s => s.updateHit);
   const updateAnomaly = useAppStore(s => s.updateAnomaly);
-  const clearActiveItem = useAppStore(s => s.clearActiveItem);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
   const activeHit = useMemo(() => {
@@ -121,14 +120,14 @@ export default function RightDock() {
         <div className="ml-auto flex items-center gap-2 min-w-0">
           {saveMessage && <div className="text-xs text-emerald-400 truncate">{saveMessage}</div>}
 
-          <button type="button" onClick={clearActiveItem} className="w-7 h-7 rounded-md border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white shrink-0" title="關閉編輯面板" aria-label="關閉編輯面板">
+          <button type="button" onClick={onCollapse} className="w-7 h-7 rounded-md border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white shrink-0" title="收起編輯面板" aria-label="收起編輯面板">
             ×
           </button>
         </div>
       </div>
 
       <div className="flex-1 min-h-0 p-3 overflow-auto space-y-3 text-sm">
-        {!activeItem?.type && <div className="text-zinc-400 text-sm leading-6">
+        {!activeHit && !activeAnomaly && <div className="text-zinc-400 text-sm leading-6">
             點選時間軸上的「擊球」或「異常區段」後，這裡會顯示可編輯內容。
           </div>}
 
@@ -241,3 +240,4 @@ export default function RightDock() {
       </div>
     </div>;
 }
+

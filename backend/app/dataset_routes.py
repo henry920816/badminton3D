@@ -556,7 +556,7 @@ async def restore_original_files_for_export(
         raise HTTPException(404, detail='找不到資料集')
     category = validate_category(category)
     if category == 'ball-2d':
-        raise HTTPException(400, detail='2D CSV 請用 Update Dataset 的「更新 2D」功能，以同步更新資料庫')
+        raise HTTPException(400, detail='2D CSV 請用 「管理資料集 → 更新資料集」 的「更新 2D」功能，以同步更新資料庫')
     if not files or len(files) > 400:
         raise HTTPException(400, detail='一次最多補傳 400 個來源檔')
     paths = list(relative_paths or [])
@@ -583,4 +583,5 @@ async def restore_original_files_for_export(
         additions.append((category, rel, content))
     count = replace_saved_sources(match_id, additions)
     return {'ok': True, 'saved_files': count,
-            'note': '已保存原始檔供 Export Dataset 使用。此操作不重新匯入資料庫，也不會修改目前的 3D、Rally 或人物資料。'}
+            'note': '已保存原始檔供 「匯出資料集」 使用。此操作不重新匯入資料庫，也不會修改目前的 3D、Rally 或人物資料。'}
+

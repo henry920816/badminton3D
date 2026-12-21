@@ -1,3 +1,4 @@
+import Dataset2DFileTools from './Dataset2DFileTools.jsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import { useAppStore } from '../store.js';
@@ -137,6 +138,7 @@ export default function DatasetBrowser({
   const setTimelineData = useAppStore(state => state.setTimelineData);
   const setScrollLeft = useAppStore(state => state.setScrollLeft);
   const [datasets, setDatasets] = useState([]);
+  const [updating, setUpdating] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -222,7 +224,7 @@ export default function DatasetBrowser({
     }
   };
   useEffect(() => {
-    if (!open) return;
+    if (!open) { setUpdating(null); return; }
     setConfirmingDelete(false);
     setNotice('');
     setError('');
@@ -296,6 +298,10 @@ export default function DatasetBrowser({
   if (!open) {
     return null;
   }
+  if (updating) {
+    return <Dataset2DFileTools key={updating.match_id} matchId={updating.match_id}
+      title={datasetTitle(updating)} onBack={() => setUpdating(null)} />;
+  }
   const closeFromBackdrop = event => {
     // Only a click that landed on the backdrop itself, not one that bubbled up
     // out of the dialog.
@@ -308,7 +314,7 @@ export default function DatasetBrowser({
         <div className="px-4 py-3 border-b border-zinc-800 flex items-center">
           <div>
             <div className="font-semibold">
-              資料集
+              管理資料集
             </div>
 
             <div className="text-xs text-zinc-400 mt-0.5">
@@ -408,7 +414,7 @@ export default function DatasetBrowser({
 
               {!loading && datasets.length === 0 && !error && <div className="rounded border border-zinc-800 bg-zinc-900 p-4 text-zinc-300">
                     目前沒有可切換的資料集，
-                    請先使用「上傳資料集」。
+                    請先使用「匯入新資料集」。
                   </div>}
 
               {!loading && datasets.length > 0 && visibleDatasets.length === 0 && <div className="rounded border border-zinc-800 bg-zinc-900 p-4 text-zinc-300">
@@ -513,7 +519,7 @@ export default function DatasetBrowser({
           </div>
         </div>
 
-        <div className="px-4 py-3 border-t border-zinc-800 flex items-center gap-2">
+        <div className="px-4 py-3 border-t border-zinc-800 flex flex-wrap items-center gap-2">
           <div className="text-xs min-w-0 truncate">
             {confirmingDelete && selectedDataset ? <span className="text-red-300">
                 確定要刪除「
@@ -522,7 +528,7 @@ export default function DatasetBrowser({
               </span> : notice ? <span className="text-emerald-300">
                 {notice}
               </span> : <span className="text-zinc-400">
-                {selectedDataset ? selectedDataset.match_id === matchId ? '這個資料集目前已經在使用中。' : '即將切換到「' + datasetTitle(selectedDataset) + '」（雙擊卡片可直接切換）' : '尚未選取資料集。'}
+                {selectedDataset ? selectedDataset.match_id === matchId ? '這個資料集目前已經在使用中。' : '已選取「' + datasetTitle(selectedDataset) + '」（雙擊卡片可直接切換）' : '尚未選取資料集。'}
               </span>}
           </div>
 
@@ -536,6 +542,13 @@ export default function DatasetBrowser({
               取消
             </button>}
 
+          <button type="button" disabled={!selectedDataset || loading || switching || deleting || confirmingDelete}
+            onClick={() => { setPlaying(false); setUpdating(selectedDataset); }}
+            className="shrink-0 px-3 py-2 rounded border border-sky-700 bg-sky-950 hover:bg-sky-900 text-sky-100 disabled:opacity-50"
+            title="更新選取資料集的 2D CSV 或補傳匯出原檔">
+            更新資料集
+          </button>
+
           <button type="button" disabled={!selectedDataset || loading || switching || deleting || confirmingDelete} onClick={() => {
           switchDataset(null);
         }} className="px-3 py-2 rounded bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50">
@@ -545,3 +558,4 @@ export default function DatasetBrowser({
       </div>
     </div>;
 }
+

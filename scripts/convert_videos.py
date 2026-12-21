@@ -4,7 +4,11 @@ r"""把原始影片轉成 badminton3D 影片區要用的版本：GOP 25、無 B 
 相機參數只讀 badminton3D 的 backend/app/default_cameras (可用 --cameras 換成別的資料夾)：
     Cam_n_intrinsic.npy     轉好的影片的內參 (畸變必須為 0)
     Cam_n_labelframe.npy    選用。第 2 列是鏡頭對原始魚眼畫面的實測標定，有這個檔才拉直
-沒有 labelframe 的鏡頭直接轉檔，不改畫面。說明見 docs/相機參數與2D標註座標換算_20261209.md。
+沒有 labelframe 的鏡頭直接轉檔，不改畫面。魚眼影片若是完整畫面等比例縮放，
+自動縮放原始標定與輸出去畸變內參，保留影片解析度。預設標定為 1920x1200，
+例如 1280x800 可直接轉檔；長寬比不同或裁切過的影片需要確認標定，不能直接套用。
+資料集仍使用原本標定解析度及內參（預設 1920x1200），前端會按畫面比例顯示和換算座標。
+說明見 docs/相機參數與2D標註座標換算_20261209.md。
 
 用法 (在 badminton3D 資料夾):
     python scripts/convert_videos.py D:\videos\match20            轉這一場所有還沒轉的鏡頭
@@ -71,6 +75,23 @@ def load_camera(cameras_dir, cam):
     if frame.shape != (2, 9):
         raise RuntimeError(f"{frame_path} 必須是 (2, 9)")
     return frame[1], out_intr
+
+
+def scale_intrinsic(intr, source_size, target_size):
+    """等比例縮放完整畫面的內參；畸變係數不變，不修改原始標定。"""
+    sw, sh = source_size
+    tw, th = target_size
+    if min(sw, sh, tw, th) <= 0:
+        raise RuntimeError("標定與影片解析度必須大於 0")
+    if sw * th != sh * tw:
+        raise RuntimeError(
+            f"影片是 {tw}x{th}，標定是 {sw}x{sh}，長寬比不同；"
+            "無法確定是否裁切，請使用正確的相機標定"
+        )
+    result = np.array(intr, dtype=np.float64, copy=True)
+    sx, sy = tw / sw, th / sh
+    result[:4] *= (sx, sy, sx, sy)
+    return result
 
 
 # ---------- ffmpeg ----------
@@ -188,12 +209,16 @@ def convert(match_dir, cam, src, dst, cameras_dir, limit, encoder):
     if limit:
         total = min(total, limit)
     lens, out_intr = load_camera(cameras_dir, cam)
-    if lens is not None and (w, h) != CALIB_SIZE:
-        raise RuntimeError(f"影片是 {w}x{h}，但鏡頭標定是 {CALIB_SIZE[0]}x{CALIB_SIZE[1]}，拉直會錯")
-
     desc = f"{match_dir.name} Cam {cam}"
     if lens is not None:
-        print(f"{desc}: 拉直魚眼畫面", flush=True)
+        if w % 2 or h % 2:
+            raise RuntimeError(f"影片是 {w}x{h}，NV12 編碼需要偶數寬高")
+        if (w, h) != CALIB_SIZE:
+            lens = scale_intrinsic(lens, CALIB_SIZE, (w, h))
+            out_intr = scale_intrinsic(out_intr, CALIB_SIZE, (w, h))
+            print(f"{desc}: 自動調整內參 {CALIB_SIZE[0]}x{CALIB_SIZE[1]} -> {w}x{h} "
+                  f"(比例 {w / CALIB_SIZE[0]:.6f})", flush=True)
+        print(f"{desc}: 拉直魚眼畫面，保留 {w}x{h}", flush=True)
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".part.mp4")
     try:
@@ -258,3 +283,5 @@ if __name__ == "__main__":
         sys.exit(main())
     except KeyboardInterrupt:
         print("\n已中斷，重跑同一行指令會接著轉剩下的鏡頭。")
+
+

@@ -9,12 +9,21 @@ import RenderErrorBoundary from './components/RenderErrorBoundary.jsx';
 import { usePanelLayout } from './hooks/usePanelLayout.js';
 import { useMatchBootstrap } from './hooks/useMatchBootstrap.js';
 
-// 品質檢查出錯時，不能讓整個主畫面跟著變白。
+// 2D標註檢查/修正出錯時，不能讓整個主畫面跟著變白。
 const Quality2DPanel = React.lazy(() => import('./components/Quality2DPanel.jsx'));
 const ProjectionQualityPanel = React.lazy(() => import('./components/ProjectionQualityPanel.jsx'));
 export default function App() {
   const matchId = useAppStore(state => state.matchId);
-  const activeItem = useAppStore(state => state.activeItem);
+  const [editorTools, setEditorTools] = React.useState(null);
+  const [editorDetails, setEditorDetails] = React.useState(null);
+  const [editorBusy, setEditorBusy] = React.useState(false);
+  const [qualityBusy, setQualityBusy] = React.useState(false);
+  const [dockOpen, setDockOpen] = React.useState(false);
+  const toggleRef = React.useRef(null);
+  const collapseDock = () => {
+    setDockOpen(false);
+    toggleRef.current?.focus();
+  };
   const bottomView = useAppStore(state => state.bottomView);
   const mainView = useAppStore(state => state.mainView);
   useMatchBootstrap(matchId);
@@ -32,7 +41,7 @@ export default function App() {
     bottomHeightPct,
     rightDockPx
   } = usePanelLayout();
-  const showRightDock = Boolean(activeItem?.type);
+  const showQualityTools = bottomView === 'quality2d' && focusMode !== 'video' && focusMode !== 'scene';
   if (matchId == null) {
     return <div className="h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden">
         <TopBar />
@@ -44,17 +53,33 @@ export default function App() {
             </div>
 
             <div className="mt-2 text-sm text-zinc-400">
-              請使用上方「上傳資料集」選擇各類資料夾，
+              請使用上方「匯入新資料集」選擇各類資料夾，
               匯入完成後會自動開啟。
             </div>
           </div>
         </div>
       </div>;
   }
-  return <div className="h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden">
-      <TopBar />
+  return <div className="h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden flex flex-col">
+      <div className="flex items-start shrink-0 w-full min-w-0">
+        <div className="flex-1 min-w-0"><TopBar /></div>
+        <div className="flex h-[44px] shrink-0 items-center pr-3 border-b border-zinc-800 bg-zinc-950">
+          <button ref={toggleRef} type="button" aria-controls="edit-dock" aria-expanded={dockOpen}
+            aria-label={dockOpen ? '收起編輯面板' : '展開編輯面板'}
+            title={dockOpen ? '收起編輯面板' : '展開編輯面板'}
+            onClick={() => setDockOpen(open => !open)}
+            className="inline-flex items-center gap-1.5 h-8 px-2 rounded-md border border-zinc-700 bg-zinc-900 text-xs text-zinc-200 hover:bg-zinc-800 focus-visible:ring-2 focus-visible:ring-sky-400">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <rect x="1.5" y="2" width="13" height="12" rx="2" />
+              <path d="M10 2v12" />
+              {dockOpen && <rect x="11" y="3" width="2.5" height="10" rx=".5" fill="currentColor" stroke="none" />}
+            </svg>
 
-      <div ref={mainWrapRef} className="flex h-[calc(100vh-44px)] min-h-0 w-full">
+          </button>
+        </div>
+      </div>
+
+      <div ref={mainWrapRef} className="flex flex-1 min-h-0 w-full">
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           <div ref={centerWrapRef} className="flex-1 min-h-0 flex flex-col">
             <div ref={topAreaRef} className="flex min-h-0 border-b border-zinc-800 relative" style={{
@@ -97,7 +122,10 @@ export default function App() {
                   </button>
                 </div>
 
-                <VideoPanel />
+                <VideoPanel editorTools={showQualityTools ? editorTools : null}
+                  editorDetails={showQualityTools ? editorDetails : null}
+                  onBusyChange={setEditorBusy} qualityBusy={qualityBusy}
+                  revealVideo={() => setFocusMode(null)} />
               </div>
             </div>
 
@@ -118,16 +146,18 @@ export default function App() {
             }} className="absolute top-2 right-3 z-30 px-2 py-1 rounded border border-zinc-700 bg-zinc-900/85 hover:bg-zinc-800 text-[10px] text-zinc-300 hover:text-white backdrop-blur" title="放大 / 還原底部檢視">
                 {focusMode === 'bottom' ? '還原版面' : '專注底部'}
               </button>
-              {bottomView === 'projection2d' ? <React.Suspense fallback={<div className="p-5 text-sm text-zinc-300">正在載入 3D/2D 比對…</div>}><RenderErrorBoundary key="projection2d" onRecover={() => useAppStore.getState().setBottomView('timeline')}><ProjectionQualityPanel /></RenderErrorBoundary></React.Suspense> : bottomView === 'quality2d' ? <React.Suspense fallback={<div className="p-5 text-sm text-zinc-300">正在載入品質檢查…</div>}>
+              {bottomView === 'projection2d' ? <React.Suspense fallback={<div className="p-5 text-sm text-zinc-300">正在載入 3D/2D 比對…</div>}><RenderErrorBoundary key="projection2d" onRecover={() => useAppStore.getState().setBottomView('timeline')}><ProjectionQualityPanel /></RenderErrorBoundary></React.Suspense> : bottomView === 'quality2d' ? <React.Suspense fallback={<div className="p-5 text-sm text-zinc-300">正在載入 2D標註檢查/修正…</div>}>
                   <RenderErrorBoundary key="quality2d" onRecover={() => useAppStore.getState().setBottomView('timeline')}>
-                    <Quality2DPanel />
+                    <Quality2DPanel toolsRef={setEditorTools} detailsRef={setEditorDetails}
+                      editorBusy={editorBusy} onBusyChange={setQualityBusy} />
                   </RenderErrorBoundary>
                 </React.Suspense> : <TimelinePanel />}
             </div>
           </div>
         </div>
 
-        {showRightDock && !focusMode && <>
+        <aside id="edit-dock" aria-label="編輯面板" hidden={!dockOpen}
+          className="shrink-0 min-h-0" style={{display: dockOpen ? 'flex' : 'none'}}>
             <div onMouseDown={startResizeMainAndDock} className="w-[4px] shrink-0 cursor-col-resize bg-zinc-950 hover:bg-zinc-900 active:bg-zinc-800 transition-colors relative z-20" title="
                 拖拉調整 主畫面 / 右側 Panel 寬度
               ">
@@ -137,9 +167,10 @@ export default function App() {
             <div className="shrink-0 min-h-0" style={{
           width: rightDockPx
         }}>
-              <RightDock />
+              <RightDock onCollapse={collapseDock} />
             </div>
-          </>}
+        </aside>
       </div>
     </div>;
 }
+

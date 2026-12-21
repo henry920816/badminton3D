@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../store.js';
 import { API_BASE } from '../config.js';
@@ -86,7 +87,8 @@ function getNearestTrajectoryPoint(trajectoryMap, frame, radius = 3) {
   }
   return null;
 }
-export default function VideoPanel() {
+export default function VideoPanel({ editorTools, editorDetails, onBusyChange, qualityBusy, revealVideo }) {
+  const editingAvailable = Boolean(editorTools && editorDetails);
   const videoWrapRef = useRef(null);
   const videoRef = useRef(null);
   const overlayCanvasRef = useRef(null);
@@ -156,7 +158,8 @@ export default function VideoPanel() {
   // 拍頂、手掌的投影預設關掉，需要時再從工具列打開
   const [showEpipolarGuide, setShowEpipolarGuide] = useState(false);
   const [videoReadyIdentity, setVideoReadyIdentity] = useState(null);
-  const [repair2DMode, setRepair2DMode] = useState(false);
+  const [repairEnabled, setRepair2DMode] = useState(false);
+  const repair2DMode = editingAvailable && repairEnabled;
   const [repair2DFrame, setRepair2DFrame] = useState(null);
   const [repair2DObservations, setRepair2DObservations] = useState({});
   const [repair2DPreview, setRepair2DPreview] = useState(null);
@@ -176,7 +179,8 @@ export default function VideoPanel() {
   const activeBall2DMap = useMemo(() => ball2DByCameraFrame.get(Number(activeCamera?.index)) || null, [ball2DByCameraFrame, activeCamera]);
 
   // 2D 標註修正：修正存在獨立的表，原始資料不會被改動
-  const [correction2DMode, setCorrection2DMode] = useState(false);
+  const [correctionEnabled, setCorrection2DMode] = useState(false);
+  const correction2DMode = editingAvailable && correctionEnabled;
   const [correction2DSaving, setCorrection2DSaving] = useState(false);
   const [correction2DError, setCorrection2DError] = useState('');
   const [correction2DAdvance, setCorrection2DAdvance] = useState(false);
@@ -217,7 +221,7 @@ export default function VideoPanel() {
     };
   }, [correction2DMode, matchId, activeCamera?.index, ball2DHistoryRevision]);
 
-  // 讀的是修正後資料時，畫面上的 2D 點立刻換掉，兩兩重建與品質檢查
+  // 讀的是修正後資料時，畫面上的 2D 點立刻換掉，兩兩重建與2D標註檢查/修正
   // 只重算這一格（整個 rally 重算要好幾秒）
   const applyCorrectionToView = (cameraIndex, frame, point) => {
     const state = useAppStore.getState();
@@ -294,7 +298,7 @@ export default function VideoPanel() {
     }
   };
   const handleCorrection2DPointerDown = event => {
-    if (!correction2DMode || correction2DSaving || !Number.isInteger(Number(activeCamera?.index))) {
+    if (!correction2DMode || qualityBusy || correction2DSaving || !Number.isInteger(Number(activeCamera?.index))) {
       return;
     }
     event.preventDefault();
@@ -343,6 +347,19 @@ export default function VideoPanel() {
 
   // 放大鏡要知道影片內容在 container 裡的實際範圍（object-contain 之後）
   const getVideoContentRect = useCallback(() => videoWrapRef.current && videoRef.current ? getObjectContainRect(videoWrapRef.current, videoRef.current) : null, []);
+  const editorBusy = correction2DSaving || ['saving', 'previewing', 'undoing'].includes(repair2DStatus);
+  useEffect(() => {
+    onBusyChange?.(editorBusy);
+    return () => onBusyChange?.(false);
+  }, [editorBusy, onBusyChange]);
+  useEffect(() => {
+    if (editingAvailable) return;
+    if (correctionEnabled) {
+      setCorrection2DMode(false);
+      correctionReferences.resetReferences();
+    }
+    if (repairEnabled) setRepair2DMode(false);
+  }, [editingAvailable, correctionEnabled, repairEnabled]);
   const toggleCorrection2DMode = () => {
     if (correction2DMode) {
       setCorrection2DMode(false);
@@ -355,6 +372,8 @@ export default function VideoPanel() {
     }
     setPlaying(false);
     setCorrection2DError('');
+    setFullCourtPairId(null);
+    revealVideo?.();
     setCorrection2DMode(true);
   };
   const activeSource = useMemo(() => {
@@ -777,8 +796,10 @@ export default function VideoPanel() {
     setPlaying(false);
     setShowProjection(true);
     setCorrection2DMode(false);
+    setFullCourtPairId(null);
+    revealVideo?.();
     setRepair2DMode(true);
-    resetRepair2DWork(currentFrame);
+    if (lastRepair2DId == null) resetRepair2DWork(currentFrame);
   };
   // 全場畫面只看影片：2D 修復 / 修正要點在單一相機的畫面上，先關掉；
   // 再按一次或點相機編號回到單一相機
@@ -803,7 +824,7 @@ export default function VideoPanel() {
     setFullCourtPairId(pair.id);
   };
   const handleRepair2DPointerDown = event => {
-    if (!repair2DMode || lastRepair2DId != null || !projectionAvailable || !Number.isInteger(Number(activeCamera?.index))) {
+    if (!repair2DMode || qualityBusy || editorBusy || lastRepair2DId != null || !projectionAvailable || !Number.isInteger(Number(activeCamera?.index))) {
       return;
     }
     event.preventDefault();
@@ -881,6 +902,7 @@ export default function VideoPanel() {
       setRepair2DPreview(result);
       setLastRepair2DId(result.repair_id);
       setRepair2DStatus('saved');
+      useAppStore.getState().refreshAfter2DHistory();
     } catch (error) {
       console.error(error);
       setRepair2DStatus('error');
@@ -918,6 +940,7 @@ export default function VideoPanel() {
       setRepair2DPreview(null);
       setRepair2DObservations({});
       setRepair2DStatus('undone');
+      useAppStore.getState().refreshAfter2DHistory();
     } catch (error) {
       console.error(error);
       setRepair2DStatus('error');
@@ -982,27 +1005,6 @@ export default function VideoPanel() {
               </button>
             </div>
 
-            {/* 在影片上點選的編輯模式 */}
-            <div className="flex flex-col items-end gap-1">
-              <button type="button" disabled={repairCapableCameraCount < 2} onClick={toggleRepair2DMode} className={overlayButtonClass(repairCapableCameraCount >= 2, repair2DMode)} title={repairCapableCameraCount >= 2 ? '從至少兩個相機點選 2D 羽球位置並重建 3D 點' : '至少需要兩個具有 camera params 的視角'}>
-                <OverlayDot color="#d946ef" active={repair2DMode} />
-                2D 修復
-              </button>
-
-              <button type="button" disabled={matchId == null} onClick={toggleCorrection2DMode} className={overlayButtonClass(matchId != null, correction2DMode)} title="在影片上逐格修正這台相機的 2D 羽球標註；修正另外存放，不會改動原始資料">
-                <OverlayDot color="#f59e0b" active={correction2DMode} />
-                2D 修正
-              </button>
-
-              {repair2DMode && <button type="button"
-                disabled={!projectionAvailable || rangeLabels.status !== 'ready'}
-                onClick={() => setShowEpipolarGuide(value => !value)}
-                className={overlayButtonClass(projectionAvailable && rangeLabels.status === 'ready', showEpipolarGuide)}
-                title="顯示其他相機的 2D 標註對應的極線，需人工確認。">
-                <OverlayDot color="#22d3ee" active={showEpipolarGuide} hollow />
-                極線參考
-              </button>}
-            </div>
           </div>}
 
         {!activeSource && <div className="text-zinc-400 text-sm px-4 text-center leading-7">
@@ -1067,7 +1069,37 @@ export default function VideoPanel() {
             {fullCourtViews && <FullCourtStitchView views={fullCourtViews} clockVideoRef={videoRef} getVideoTime={getCameraVideoTime} onClick={togglePlaying} />}
           </div>}
 
-        {activeSource && repair2DMode && <div className="absolute left-3 bottom-3 z-30 w-80 max-w-[calc(100%_-_1.5rem)] rounded border border-fuchsia-700/80 bg-zinc-950/95 p-3 text-xs text-zinc-200 shadow-2xl backdrop-blur">
+        {activeSource && !projectionAvailable && <div className="absolute bottom-3 right-3 z-10 px-2 py-1 rounded bg-black/65 border border-white/10 text-xs text-zinc-400">
+              此視角沒有相機參數，無法投影
+            </div>}
+      </div>
+
+      {editingAvailable && createPortal(
+        <fieldset disabled={qualityBusy || editorBusy} className="flex gap-1 items-center">
+              <button type="button" disabled={repairCapableCameraCount < 2} onClick={toggleRepair2DMode} className={overlayButtonClass(repairCapableCameraCount >= 2, repair2DMode)} title={repairCapableCameraCount >= 2 ? '從至少兩個相機點選 2D 羽球位置並重建 3D 點' : '至少需要兩個具有 camera params 的視角'}>
+                <OverlayDot color="#d946ef" active={repair2DMode} />
+                多視角修復
+              </button>
+
+              <button type="button" disabled={matchId == null} onClick={toggleCorrection2DMode} className={overlayButtonClass(matchId != null, correction2DMode)} title="在影片上逐格修正這台相機的 2D 羽球標註；修正另外存放，不會改動原始資料">
+                <OverlayDot color="#f59e0b" active={correction2DMode} />
+                2D 修正
+              </button>
+
+              {repair2DMode && <button type="button"
+                disabled={!projectionAvailable || rangeLabels.status !== 'ready'}
+                onClick={() => setShowEpipolarGuide(value => !value)}
+                className={overlayButtonClass(projectionAvailable && rangeLabels.status === 'ready', showEpipolarGuide)}
+                title="顯示其他相機的 2D 標註對應的極線，需人工確認。">
+                <OverlayDot color="#22d3ee" active={showEpipolarGuide} hollow />
+                極線參考
+              </button>}
+            
+        </fieldset>, editorTools)}
+      {editingAvailable && createPortal(
+        <fieldset disabled={qualityBusy || editorBusy} className="min-w-0">
+      {correction2DMode && <Ball2DCorrectionPanel frame={currentFrame} original={activeOriginal2D} correction={activeCorrection} source={ball2DSource} canClick={Boolean(activeSource)} saving={correction2DSaving} error={correction2DError} advance={correction2DAdvance} onAdvanceChange={setCorrection2DAdvance} correctionCount={activeCorrectionMap?.size || 0} onMarkHidden={markCorrection2DHidden} onClear={clearCorrection2D} onClose={toggleCorrection2DMode} referenceOptions={correctionReferences.referenceOptions} onToggleReference={correctionReferences.toggleReference} threshold={correctionReferences.threshold} snapPlan={correctionReferences.snapPlan} onConfirmSnap={correctionReferences.confirmSnap} canUndoSnap={correctionReferences.canUndoSnap} onUndoSnap={correctionReferences.undoSnap} />}
+        {repair2DMode && <div className="qc-multi flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-fuchsia-700/80 bg-zinc-950 px-3 py-1 text-xs text-zinc-200">
               <div className="flex items-center justify-between gap-2">
                 <div className="font-semibold text-fuchsia-200">
                   2D 多視角修復
@@ -1078,7 +1110,7 @@ export default function VideoPanel() {
                 </button>
               </div>
 
-              <div className="mt-2 leading-5 text-zinc-400">
+              <div className="leading-5 text-zinc-400">
                 Frame
                 {' '}
                 <span className="text-zinc-100 font-semibold">
@@ -1088,7 +1120,7 @@ export default function VideoPanel() {
                 再切換另一個相機點選同一 frame。
               </div>
 
-              <div className="mt-2 flex flex-wrap gap-1">
+              <div className="flex flex-wrap gap-1">
                 {repair2DObservationList.length === 0 ? <span className="text-zinc-500">
                         尚未選取 2D 點
                       </span> : [...repair2DObservationList].sort((first, second) => first.camera_index - second.camera_index).map(observation => <span key={observation.camera_index} className="rounded border border-fuchsia-700 bg-fuchsia-950/70 px-2 py-0.5 text-fuchsia-100">
@@ -1100,7 +1132,7 @@ export default function VideoPanel() {
                             </span>)}
               </div>
 
-              <div className="mt-2 flex items-center gap-3 text-[11px] text-zinc-400">
+              <div className="flex items-center gap-3 text-[11px] text-zinc-400">
                 <span>
                   <span className="text-fuchsia-400">
                     ●
@@ -1116,7 +1148,7 @@ export default function VideoPanel() {
                 </span>
               </div>
 
-              {repair2DPreview && <div className="mt-2 rounded border border-emerald-900 bg-emerald-950/30 p-2 leading-5">
+              {repair2DPreview && <div className="rounded border border-emerald-900 bg-emerald-950/30 p-2 leading-5">
                     <div className="text-emerald-200 font-semibold">
                       3D 預覽
                       {repair2DPreview.confirmed ? '（已儲存）' : '（尚未寫入）'}
@@ -1146,11 +1178,11 @@ export default function VideoPanel() {
                           </div>)}
                   </div>}
 
-              {repair2DError && <div className="mt-2 break-words text-red-300">
+              {repair2DError && <div className="break-words text-red-300">
                     {repair2DError}
                   </div>}
 
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2">
                 {lastRepair2DId == null ? <>
                         <button type="button" onClick={previewRepair2D} disabled={repair2DObservationList.length < 2 || repair2DStatus === 'previewing' || repair2DStatus === 'saving'} className="rounded bg-sky-700 px-2.5 py-1 text-white hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-40">
                           {repair2DStatus === 'previewing' ? '計算中...' : '預覽 3D'}
@@ -1179,12 +1211,7 @@ export default function VideoPanel() {
               </div>
             </div>}
 
-        {activeSource && !projectionAvailable && <div className="absolute bottom-3 right-3 z-10 px-2 py-1 rounded bg-black/65 border border-white/10 text-xs text-zinc-400">
-              此視角沒有相機參數，無法投影
-            </div>}
-      </div>
-
-      {/* 放在影片區下方，不疊在影片上 */}
-      {correction2DMode && <Ball2DCorrectionPanel frame={currentFrame} original={activeOriginal2D} correction={activeCorrection} source={ball2DSource} canClick={Boolean(activeSource)} saving={correction2DSaving} error={correction2DError} advance={correction2DAdvance} onAdvanceChange={setCorrection2DAdvance} correctionCount={activeCorrectionMap?.size || 0} onMarkHidden={markCorrection2DHidden} onClear={clearCorrection2D} onClose={toggleCorrection2DMode} referenceOptions={correctionReferences.referenceOptions} onToggleReference={correctionReferences.toggleReference} threshold={correctionReferences.threshold} snapPlan={correctionReferences.snapPlan} onConfirmSnap={correctionReferences.confirmSnap} canUndoSnap={correctionReferences.canUndoSnap} onUndoSnap={correctionReferences.undoSnap} />}
+        </fieldset>, editorDetails)}
     </div>;
 }
+

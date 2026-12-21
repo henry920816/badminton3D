@@ -819,8 +819,8 @@ export default function DatasetUploadButton() {
     }
   };
   return <>
-      <button type="button" onClick={openDialog} className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-200">
-        新增資料集
+      <button type="button" onClick={openDialog} title="上傳檔案並建立新的資料集" className="shrink-0 px-2.5 py-1.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-200">
+        匯入新資料集
       </button>
 
       {open && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4">
@@ -828,7 +828,7 @@ export default function DatasetUploadButton() {
             <div className="sticky top-0 z-20 flex items-center border-b border-zinc-800 bg-zinc-950 px-4 py-3">
               <div>
                 <div className="font-semibold">
-                  建立新資料集
+                  匯入新資料集
                 </div>
 
                 <div className="mt-0.5 text-xs text-zinc-400">
@@ -1161,3 +1161,4 @@ export default function DatasetUploadButton() {
         </div>}
     </>;
 }
+

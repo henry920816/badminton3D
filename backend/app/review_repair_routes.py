@@ -13,7 +13,7 @@ from .db import get_db
 from .models import (
     BallPosition2DCorrection, BallTraj, Hit, Match, TrajectoryRepairHistory,
 )
-from .quality_review import attach_review_quality, view_projection, blue_review_issue
+from .quality_review import hidden_corrections, review_context, attach_review_quality, view_projection, blue_review_issue
 from .repair_geometry import cameras_by_index_for_match
 
 router = APIRouter()
@@ -57,7 +57,9 @@ def _get_inputs(db, match, start, end):
         ]}
         for frame in range(start, end + 1)
     ]
-    return attach_review_quality(grid, cameras, observations, points3d, hit_frames)
+    context = review_context(db, match.id, start, end, observations, 'corrected')
+    return attach_review_quality(grid, cameras, observations, points3d, hit_frames, context=context,
+                                 hidden=hidden_corrections(db, match.id, start, end, "corrected"))
 
 
 @router.post('/matches/{match_id}/traj2d/review-repair')
@@ -354,3 +356,4 @@ def hide_all_blue_2d_labels(match_id: int, payload: AllBlueHidePayload,
     except Exception:
         db.rollback()
         raise
+

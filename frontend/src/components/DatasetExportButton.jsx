@@ -84,13 +84,13 @@ export default function DatasetExportButton() {
   return <>
     <button type="button" onClick={() => { setOpen(true); setError(''); }}
       className="shrink-0 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-zinc-800">
-      Export Dataset
+      匯出資料集
     </button>
     {open && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4">
-      <div role="dialog" aria-modal="true" aria-label="匯出 Dataset" className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-950 p-5 shadow-2xl text-zinc-200">
+      <div role="dialog" aria-modal="true" aria-label="匯出資料集" className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-950 p-5 shadow-2xl text-zinc-200">
         <div className="flex justify-between gap-3">
           <div>
-            <h2 className="font-semibold">匯出 Dataset</h2>
+            <h2 className="font-semibold">匯出資料集</h2>
             <p className="mt-1 text-xs text-zinc-400">2D、3D 可以分別選原始或標註後，也可以都選。檔名、格式與欄位和上傳時相同。</p>
           </div>
           <button disabled={busy} type="button" onClick={() => setOpen(false)}>✕</button>
@@ -102,7 +102,7 @@ export default function DatasetExportButton() {
             className="rounded border border-zinc-700 px-2 py-1">清除選取</button>
         </div>
         {sources && !sources.has_originals && <p className="mt-3 rounded border border-amber-700 bg-amber-950/30 p-2 text-xs text-amber-300">
-          這份資料集匯入時沒有保存原始檔。請到 Update Dataset 補傳原始檔，否則無法保證輸出和輸入相同。
+          這份資料集匯入時沒有保存原始檔。請到「管理資料集」選取這份資料集，按「更新資料集」補傳原始檔。
         </p>}
         <div className="mt-3 grid gap-2">
           {BALL_DATA.map(([key, title, note, sourceKeys]) => <div key={key} role="group" aria-label={title}
@@ -133,7 +133,9 @@ export default function DatasetExportButton() {
           </label>)}
         </div>
         <p className="mt-3 text-xs leading-5 text-zinc-400">
-          ZIP 內分成 original（原始）與 annotated（標註後）資料夾；選了標註後會附上 changed_frames.csv，列出改過的 frame 與改前改後的座標。只做 2D 修正不會改變 3D 軌跡。
+          ZIP 內保留 original（原始）與 annotated（標註後）資料夾。勾選「標註後」的項目會各自附上修改紀錄，列出影格與修改前後的座標。
+          {selected.includes('ball-2d:annotated') && <div>2D 羽球位置 · changed_frames_2D.csv</div>}
+          {selected.includes('ball-3d:annotated') && <div>3D 球軌跡 · changed_frames_3D.csv</div>}
         </p>
         {error && <p role="alert" className="mt-3 whitespace-pre-wrap rounded bg-red-950/50 p-2 text-xs text-red-300">{error}</p>}
         <div className="mt-3 text-xs text-zinc-400" role="status">已選擇 {selected.length} 項{sources ? '；沒有原始檔的資料可能無法匯出' : ''}。</div>
@@ -149,3 +151,4 @@ export default function DatasetExportButton() {
     </div>}
   </>;
 }
+

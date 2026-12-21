@@ -2,10 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useAppStore } from '../store.js';
 import DatasetBrowser from './DatasetBrowser.jsx';
 import DatasetUploadButton from './DatasetUploadButton.jsx';
-import Dataset2DFileTools from './Dataset2DFileTools.jsx';
 import DatasetExportButton from './DatasetExportButton.jsx';
-import Edit2DHistoryControls from './Edit2DHistoryControls.jsx';
-const SHORTCUTS = [['Space', '播放 / 暫停'], ['← / →', '逐幀移動；選取 Rally / Hit 時依情境操作'], ['0～9', '切換相機視角'], ['I / O', '設定選取範圍 In / Out'], ['Esc', '清除目前選取'], ['Shift + 拖曳', '在 Timeline 建立範圍'], ['Shift + N / P', '跳到下一個 / 上一個異常區段'], ['品質檢查單擊', '選取影格並定位到影片'], ['品質檢查雙擊藍格', '移除選取的錯誤 2D 標註'], ['品質檢查長按藍格', '操作連續藍色區段'], ['Shift + 滾輪', '縮放品質檢查時間範圍']];
+const SHORTCUTS = [['Space', '播放 / 暫停'], ['← / →', '逐幀移動；選取 Rally / Hit 時依情境操作'], ['0～9', '切換相機視角'], ['I / O', '設定選取範圍 In / Out'], ['Esc', '清除目前選取'], ['Shift + 拖曳', '在 Timeline 建立範圍'], ['Shift + N / P', '跳到下一個 / 上一個異常區段'], ['2D標註檢查/修正 · 單擊', '選取影格並定位到影片'], ['2D標註檢查/修正 · 雙擊可移除格', '移除選取的錯誤 2D 標註'], ['2D標註檢查/修正 · 長按可移除格', '移除連續可移除區段'], ['Shift + 滾輪', '縮放2D標註檢查/修正時間範圍']];
 export default function TopBar() {
   const matchId = useAppStore(state => state.matchId);
   const mainView = useAppStore(state => state.mainView);
@@ -18,12 +16,8 @@ export default function TopBar() {
   const playing = useAppStore(state => state.playing);
   const playbackRate = useAppStore(state => state.playbackRate);
 
-  // 重建、品質檢查讀原始 2D 標註還是疊上修正後的版本
-  const ball2DSource = useAppStore(state => state.ball2DSource);
-  const setBall2DSource = useAppStore(state => state.setBall2DSource);
   const [browserOpen, setBrowserOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [toolsOpen, setToolsOpen] = useState(false);
   useEffect(() => {
     if (!helpOpen) return undefined;
     const closeOnEscape = event => {
@@ -41,31 +35,30 @@ export default function TopBar() {
   };
   const hasSelection = selection.inTime != null || selection.outTime != null;
   return <>
-      <div className="min-h-[44px] px-3 py-1 flex items-center gap-2 border-b border-zinc-800 bg-zinc-950 min-w-0">
-        <div className="shrink-0 font-semibold text-sm tracking-tight" title="Badminton 3D Debugger">
+      <div className="min-h-[44px] px-3 py-1 flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-zinc-950 min-w-0">
+        <div className="hidden sm:block shrink-0 font-semibold text-sm tracking-tight" title="Badminton 3D Debugger">
           Badminton 3D Debugger
         </div>
 
         <button type="button" onClick={() => {
         setBrowserOpen(true);
-      }} title="切換或刪除資料集" className="min-w-0 max-w-[320px] truncate px-2.5 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-200">
-          {matchId == null ? '尚未選擇資料集' : matchTitle || `資料集 ${matchId}`}
+      }} title="查看、切換或刪除已匯入的資料集" className="shrink-0 px-2.5 py-1.5 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-xs text-zinc-200">
+          管理資料集
         </button>
-
-        <div className="hidden xl:flex shrink-0 items-center gap-2">
         <DatasetUploadButton />
-          <Dataset2DFileTools />
-          <DatasetExportButton />
-        </div>
-        <button type="button" className="xl:hidden shrink-0 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs" onClick={() => setToolsOpen(value => !value)} aria-expanded={toolsOpen} aria-controls="dataset-tools" aria-label="展開資料集工具">資料工具 {toolsOpen ? '▴' : '▾'}</button>
+        <DatasetExportButton />
+        {matchId != null && <span title={matchTitle || `資料集 #${matchId}`}
+          className="max-w-[160px] truncate text-xs text-zinc-400">
+          目前 · {matchTitle && matchTitle !== 'Uploaded dataset' ? matchTitle : `資料集 #${matchId}`}
+        </span>}
 
         <DatasetBrowser open={browserOpen} onClose={() => {
         setBrowserOpen(false);
       }} />
 
-        <div className="ml-auto flex items-center gap-2 min-w-0 text-xs overflow-x-auto ux-toolbar-scroll">
+        <div className="ml-auto flex flex-wrap justify-end items-center gap-2 min-w-0 max-w-full text-xs">
           {matchId != null && <>
-              <div className="hidden lg:flex items-center gap-1.5 px-2 py-1 rounded-md border border-zinc-800 bg-zinc-900/70 text-zinc-400 font-mono shrink-0">
+              <div className="hidden xl:flex items-center gap-1.5 px-2 py-1 rounded-md border border-zinc-800 bg-zinc-900/70 text-zinc-400 font-mono shrink-0">
                 <span className={playing ? 'text-emerald-400' : 'text-zinc-500'}>
                   {playing ? '● PLAY' : '● PAUSE'}
                 </span>
@@ -96,16 +89,6 @@ export default function TopBar() {
                 </div>}
             </>}
 
-          <Edit2DHistoryControls />
-          <div className="hidden md:flex items-center rounded-md border border-zinc-800 bg-zinc-900 p-0.5 text-xs shrink-0" title="3D 重建、時間軸距離 / 速度、品質檢查與影片上的 2D 點，讀原始 2D 標註還是疊上 2D 標註修正（原始資料永遠不會被改動）">
-            <span className="px-1.5 text-zinc-500">
-              2D
-            </span>
-            {[['original', '原始'], ['corrected', '修正後']].map(([value, label]) => <button key={value} type="button" onClick={() => setBall2DSource(value)} className={`px-2 py-1 rounded ${ball2DSource === value ? value === 'corrected' ? 'bg-amber-600 text-white' : 'bg-zinc-700 text-zinc-50' : 'text-zinc-400 hover:text-zinc-100'}`}>
-                {label}
-              </button>)}
-          </div>
-
           <button type="button" onClick={resetLayout} className="hidden md:inline-flex px-2 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 shrink-0" title="恢復預設版面比例並離開專注模式">
             重設版面
           </button>
@@ -120,12 +103,6 @@ export default function TopBar() {
         </div>
       </div>
 
-      {toolsOpen && <div id="dataset-tools" className="xl:hidden flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-zinc-950 px-3 py-2">
-        <DatasetUploadButton />
-        <Dataset2DFileTools />
-        <DatasetExportButton />
-        <p className="basis-full text-xs text-zinc-400">更新既有資料、補傳原始檔，或選擇類型匯出備份。</p>
-      </div>}
       {helpOpen && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm" onMouseDown={event => {
       if (event.target === event.currentTarget) {
         setHelpOpen(false);
@@ -159,3 +136,4 @@ export default function TopBar() {
         </div>}
     </>;
 }
+

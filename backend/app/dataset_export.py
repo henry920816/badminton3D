@@ -117,7 +117,7 @@ def _require_originals(match_id, selected):
     if records is None:
         raise HTTPException(409, detail=(
             '這份資料集是在保留原始檔功能推出前匯入的，伺服器沒有原始 CSV/NPY/PTH。'
-            '請到 Update Dataset 補傳需要匯出的原始檔，或重新匯入資料集；'
+            '請到 「管理資料集 → 更新資料集」 補傳需要匯出的原始檔，或重新匯入資料集；'
             '不能拿資料庫重新合成的內容冒充原始格式。'))
     grouped = defaultdict(list)
     for entry in records:
@@ -126,7 +126,7 @@ def _require_originals(match_id, selected):
     if missing:
         raise HTTPException(409, detail=(
             '找不到以下類別的上傳原檔：' + '、'.join(missing) +
-            '。請在 Update Dataset 補傳原始檔；未曾上傳的類別請取消勾選。'))
+            '。請在 「管理資料集 → 更新資料集」 補傳原始檔；未曾上傳的類別請取消勾選。'))
     return grouped
 
 
@@ -172,7 +172,7 @@ def _check_2d_source_version(db, match_id, item, repairs):
     if rows_fingerprint(rows.values()) != expected:
         raise HTTPException(409, detail=(
             f'{rel} 的資料庫原始標註與來源 CSV 版本不一致，已停止匯出，'
-            '請檢查 Update Dataset 的重傳紀錄。'))
+            '請檢查 「管理資料集 → 更新資料集」 的重傳紀錄。'))
 
 
 def _new_2d_files(changes, records, rallies, match_id):
@@ -205,7 +205,7 @@ def _new_2d_files(changes, records, rallies, match_id):
         if rally is None or (int(rally.rally_index), camera) in existing_pairs:
             raise HTTPException(409, detail=(
                 f'Cam {camera} Frame {frame} 的 2D 修正找不到適合的來源檔影格範圍。'
-                '請在 Update Dataset 補傳對應 CSV，避免匯出錯誤位置。'))
+                '請在 「管理資料集 → 更新資料集」 補傳對應 CSV，避免匯出錯誤位置。'))
         added[(int(rally.rally_index), int(rally.start_frame),
                int(rally.end_frame), camera)].append(frame)
 
@@ -300,8 +300,10 @@ def export_dataset_categories(
         for category in VERSIONED['ball-3d']:
             add_version(ANNOTATED, category, {rel: data for (key, rel), data in files.items()
                                               if key == category})
-    if ANNOTATED in want_2d | want_3d:
-        add('changed_frames.csv', changed_frames_csv(rallies, changes_2d, changes_3d))
+    if ANNOTATED in want_2d:
+        add('changed_frames_2D.csv', changed_frames_csv(rallies, changes_2d, []))
+    if ANNOTATED in want_3d:
+        add('changed_frames_3D.csv', changed_frames_csv(rallies, {}, changes_3d))
 
     # 其他原檔每個版本資料夾都放一份，解壓後任一個資料夾都能直接再上傳。
     for version in sorted(want_2d | want_3d) or [ORIGINAL]:
@@ -326,3 +328,4 @@ def export_dataset_categories(
     return FileResponse(filename, media_type='application/zip',
                         filename=f'badminton_dataset_{match_id}.zip',
                         background=background_tasks)
+

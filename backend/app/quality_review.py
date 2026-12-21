@@ -5,19 +5,27 @@
 """
 
 import math
+import numpy as np
 from bisect import bisect_left
+from itertools import combinations
+from functools import lru_cache
 
 from .ball2d_reference import _stable_support_geometry
-from .triangulation import _projection_from_camera, project_raw_point
+from .triangulation import _projection_from_camera, project_raw_point, pairwise_consensus_point
 
 AGREE_PX = 20.0
 MIN_SUPPORT_VIEWS = 2
 # 小於等於 50 px 保留；超過 50 px 才檢查能否自動修正。
+DIRECT_ALIGN_PX = 600.0
 MINOR_PX = 50.0
 AUTO_MOVE_PX = MINOR_PX
 BLUE_MIN_ERROR_PX = 50.0
 MANUAL_REVIEW_PX = 100.0
 HIT_GUARD_FRAMES = 5
+TEMPORAL_WINDOW = 2
+TEMPORAL_MAX_ORIGINAL_ERROR_PX = 20.0
+STRONG_CONFLICT_PX = 50.0
+MIN_CONFLICT_VIEWS = 2
 
 
 def image_size(camera):
@@ -77,6 +85,55 @@ def valid_observations(observations):
 
 
 
+def _in_image(obs, camera):
+    bounds = image_size(camera)
+    return bool(bounds and 0 <= obs['x'] < bounds[0] and 0 <= obs['y'] < bounds[1])
+
+
+def _independent_support(cameras, supporters, indexes):
+    """只在本 frame 快取相同視角配對，排除目標相機且保留原本幾何判定。"""
+    @lru_cache(maxsize=None)
+    def stable_pair(a, b):
+        return _stable_support_geometry(cameras, [supporters[a], supporters[b]])
+
+    available = tuple(sorted(supporters))
+    result = {}
+    for index in indexes:
+        peers = [i for i in available if i != index]
+        result[index] = len(peers) >= MIN_SUPPORT_VIEWS and any(
+            stable_pair(a, b) for a, b in combinations(peers, 2)
+        )
+    return result
+
+
+def _temporal_conflict(frame, index, obs, candidate, camera, observed_at, frame_set):
+    """只有四個連續鄰點都支持原標註，且候選明顯更差，才提示時序衝突。"""
+    neighbors = (frame - TEMPORAL_WINDOW, frame - 1, frame + 1, frame + TEMPORAL_WINDOW)
+    if not all(f in frame_set for f in neighbors):
+        return {'status': 'insufficient'}
+    points = [observed_at(f).get(index) for f in neighbors]
+    if any(p is None or not _in_image(p, camera) for p in points):
+        return {'status': 'insufficient'}
+    a, b, c, d = [(p['x'], p['y']) for p in points]
+    pred = ((b[0] + c[0]) * 0.5, (b[1] + c[1]) * 0.5)
+    velocity = ((c[0] - b[0]) * 0.5, (c[1] - b[1]) * 0.5)
+    left_error = math.hypot((b[0] - a[0]) - velocity[0], (b[1] - a[1]) - velocity[1])
+    right_error = math.hypot((d[0] - c[0]) - velocity[0], (d[1] - c[1]) - velocity[1])
+    variation = max(left_error, right_error)
+    smooth_limit = min(25.0, max(10.0, math.hypot(*velocity) * 0.2))
+    if variation > smooth_limit:
+        return {'status': 'insufficient'}
+    old_error = math.hypot(obs['x'] - pred[0], obs['y'] - pred[1])
+    new_error = math.hypot(candidate['x'] - pred[0], candidate['y'] - pred[1])
+    conflict_limit = max(50.0, 3.0 * variation, old_error + 30.0)
+    blocked = old_error <= TEMPORAL_MAX_ORIGINAL_ERROR_PX and new_error > conflict_limit
+    return {'status': 'conflict' if blocked else 'pass',
+            'original_error_px': round(old_error, 3),
+            'candidate_error_px': round(new_error, 3),
+            'neighbor_variation_px': round(variation, 3),
+            'neighbor_frames': list(neighbors)}
+
+
 def blue_review_issue(proj, obs):
     """同一套藍格條件供品質顯示與人工移除 API 使用。"""
     if obs is None:
@@ -104,18 +161,111 @@ def _fill(item, status, reason, action='none', allowed=False, point=None):
     item['review_candidate_2d'] = point if allowed and action == 'move_to_3d' else None
 
 
+def _cross_check(cameras, peers, target, obs, projected):
+    """用其他原始 2D 獨立驗證。結果僅能阻止改動，不能寫回 3D 或成為新座標。"""
+    insufficient = {'status': 'insufficient'}
+    if len(peers) < 2:
+        return insufficient
+    try:
+        fit = pairwise_consensus_point(cameras, peers, 12.0)
+        if not fit:
+            return insufficient
+        point = fit['point']
+        inliers = []
+        for peer in peers:
+            idx = peer['camera_index']
+            check = view_projection(point, cameras[idx])
+            if check['kind'] != 'inside':
+                continue
+            xy = check['xy']
+            residual = math.hypot(xy['x'] - peer['x'], xy['y'] - peer['y'])
+            if residual <= (3.0 if len(peers) == 2 else 12.0):
+                inliers.append(peer)
+        if len(inliers) * 2 <= len(peers) or len(inliers) < min(3, len(peers)):
+            return insufficient
+        if not _stable_support_geometry(cameras, inliers):
+            return insufficient
+        result = view_projection(point, cameras[target])
+        if result['kind'] != 'inside':
+            return insufficient
+        pixel = result['xy']
+        old = math.hypot(pixel['x'] - obs['x'], pixel['y'] - obs['y'])
+        new = math.hypot(pixel['x'] - projected['x'], pixel['y'] - projected['y'])
+        status = 'ambiguous'
+        if old <= 15 and new > AUTO_MOVE_PX:
+            status = 'supports_label'
+        elif new <= AGREE_PX and old > AUTO_MOVE_PX:
+            status = 'supports_projection'
+        return {'status': status, 'inlier_views': [o['camera_index'] for o in inliers],
+                'label_error_px': round(old, 3), 'projection_error_px': round(new, 3)}
+    except (KeyError, ValueError, ArithmeticError, np.linalg.LinAlgError):
+        return insufficient
+
+
+def review_context(db, match_id, start, end, observations, source):
+    """補讀兩端各兩幀。額外的影格只用來判斷軌跡，絕不列入修正範圍。"""
+    from .models import Rally
+    from .ball2d_corrections import load_ball_2d_rows
+
+    lo = max(0, start - TEMPORAL_WINDOW)
+    hi = end + TEMPORAL_WINDOW
+    ranges = db.query(Rally.start_frame, Rally.end_frame).filter(
+        Rally.match_id == match_id, Rally.start_frame <= hi, Rally.end_frame >= lo
+    ).all()
+    membership = {}
+    for rid, (first, last) in enumerate(ranges):
+        for f in range(max(lo, int(first)), min(hi, int(last)) + 1):
+            membership[f] = None if f in membership else rid
+    context = dict(observations)
+    for left, right in ((lo, start - 1), (end + 1, hi)):
+        if left > right:
+            continue
+        for row in load_ball_2d_rows(db, match_id, left, right, source=source, visible_only=True):
+            context.setdefault(int(row['frame']), []).append(row)
+    return context, membership
+
+
+def _same_rally(frame, membership):
+    if membership is None:
+        return True
+    rid = membership.get(frame)
+    return rid is not None and all(
+        membership.get(f) == rid
+        for f in range(frame - TEMPORAL_WINDOW, frame + TEMPORAL_WINDOW + 1)
+    )
+
+
+def hidden_corrections(db, match_id, start, end, source):
+    if source != 'corrected':
+        return set()
+    from .models import BallPosition2DCorrection as Correction
+    return {(int(frame), int(index)) for frame, index in db.query(
+        Correction.frame, Correction.camera_index).filter(
+        Correction.match_id == match_id, Correction.frame >= start,
+        Correction.frame <= end, Correction.visibility <= 0)}
+
+
 def attach_review_quality(grid, cameras_by_index, observations_by_frame,
-                          original_3d_by_frame, hit_frames=()):
+                          original_3d_by_frame, hit_frames=(), *, context=None, hidden=()):
     """給每格加上新分類；原有 2D 幾何診斷欄位保持不變。"""
     hits = sorted({int(value) for value in hit_frames})
+    observations_by_frame, membership = context if context is not None else (observations_by_frame, None)
+    frame_set = set(observations_by_frame)
+
+    @lru_cache(maxsize=12)
+    def observed_at(frame):
+        return valid_observations(observations_by_frame.get(frame, []))
+
     for row in grid:
         frame = int(row['frame'])
         point = original_3d_by_frame.get(frame)
-        observed = valid_observations(observations_by_frame.get(frame, []))
+        observed = observed_at(frame)
         projected = {idx: view_projection(point, cam)
                      for idx, cam in cameras_by_index.items()}
         errors = {}
-        supporters = []
+        supporters = {}
+        strong_disagreements = set()
+        eligible = {}
         for index, obs in observed.items():
             proj = projected.get(index, {})
             if proj.get('kind') not in ('inside', 'bounds_unknown') or not proj.get('xy'):
@@ -124,18 +274,18 @@ def attach_review_quality(grid, cameras_by_index, observations_by_frame,
             err = math.hypot(obs['x'] - xy['x'], obs['y'] - xy['y'])
             errors[index] = err
             # 畫面尺寸不確定時不能提供支持證據，以免錯誤視角認證 3D。
-            if proj['kind'] == 'inside' and err <= AGREE_PX:
-                supporters.append(obs)
+            if proj['kind'] == 'inside' and _in_image(obs, cameras_by_index[index]):
+                if obs.get('corrected'):
+                    continue
+                eligible[index] = obs
+                if err <= AGREE_PX:
+                    supporters[index] = obs
+                elif err > STRONG_CONFLICT_PX:
+                    strong_disagreements.add(index)
         # 只找附近的擊球點，不要每一格重新掃過整場所有擊球紀錄。
         next_hit = bisect_left(hits, frame - HIT_GUARD_FRAMES)
         protected = next_hit < len(hits) and hits[next_hit] <= frame + HIT_GUARD_FRAMES
-        safe_supporters = {}
-        for index in cameras_by_index:
-            peers = [obs for obs in supporters if obs['camera_index'] != index]
-            safe_supporters[index] = (
-                len(peers) >= MIN_SUPPORT_VIEWS and
-                _stable_support_geometry(cameras_by_index, peers)
-            )
+        safe_supporters = _independent_support(cameras_by_index, supporters, cameras_by_index)
         row['review_support_count'] = len(supporters)
         row['review_hit_guard'] = protected
         for item in row.get('cameras', []):
@@ -151,16 +301,24 @@ def attach_review_quality(grid, cameras_by_index, observations_by_frame,
                 if proj['outside_px'] is not None and math.isfinite(proj['outside_px']) else None
             )
             item['review_error_px'] = round(errors[index], 3) if index in errors else None
-            item['review_other_support_count'] = sum(
-                peer['camera_index'] != index for peer in supporters
-            )
+            item['review_other_support_count'] = len(supporters) - int(index in supporters)
             item['review_independent_support'] = supported
+            opposing_count = len(strong_disagreements) - int(index in strong_disagreements)
+            other_support_count = item['review_other_support_count']
+            item['review_other_conflict_count'] = opposing_count
+            item['review_temporal_evidence'] = None
+            item['review_cross_check'] = None
             item['review_hit_guard'] = protected
             item['review_manual_protected'] = corrected
             item['review_projected_2d'] = proj['xy']
             item['review_observed_2d'] = (
                 {'x': obs['x'], 'y': obs['y']} if obs is not None else None
             )
+
+            if obs is None and (frame, index) in hidden:
+                item['review_manual_protected'] = True
+                _fill(item, 'normal', '修正層已隱藏此點，不列入漏標')
+                continue
 
             # 藍色先判斷，但後端真正刪除前也會使用相同函式重算一次。
             blue_issue = blue_review_issue(proj, obs)
@@ -221,6 +379,11 @@ def attach_review_quality(grid, cameras_by_index, observations_by_frame,
             error = errors.get(index)
             if error is None:
                 _fill(item, 'manual_review', '無法計算同幀投影誤差', 'review')
+            elif (kind == 'inside' and not corrected and math.isfinite(error)
+                  and error > DIRECT_ALIGN_PX):
+                _fill(item, 'auto_fix', f'與 3D 投影相差超過 {DIRECT_ALIGN_PX:g} px，直接對齊',
+                      'move_to_3d', True, proj['xy'])
+                item['review_issue_kind'] = 'direct_alignment'
             elif error <= AGREE_PX:
                 _fill(item, 'normal', f'與原始 3D 相差 {error:.1f} px，不改動 2D')
             elif error <= MINOR_PX:
@@ -230,8 +393,37 @@ def attach_review_quality(grid, cameras_by_index, observations_by_frame,
                 _fill(item, 'normal',
                       f'已有 2D 修正，與 3D 相差 {error:.1f} px；保留現有位置，不自動覆蓋')
             elif error > AUTO_MOVE_PX and supported and not protected:
-                _fill(item, 'auto_fix', f'其他至少兩視角支持原始 3D，相差 {error:.1f} px',
-                      'move_to_3d', True, proj['xy'])
+                # 保留原紅格門檻，時序只提示，不單獨阻擋可信投影。
+                if _same_rally(frame, membership):
+                    temporal = _temporal_conflict(frame, index, obs, proj['xy'],
+                                                  cameras_by_index[index], observed_at, frame_set)
+                else:
+                    temporal = {'status': 'insufficient', 'reason': '缺少同一 Rally 的完整鄰點'}
+                item['review_temporal_evidence'] = temporal
+                peers = [eligible[k] for k in sorted(eligible) if k != index]
+                check = _cross_check(cameras_by_index, peers, index, obs, proj['xy'])
+                item['review_cross_check'] = check
+                issue = None
+                if check['status'] == 'supports_label':
+                    issue = 'independent_label_support'
+                    reason = '排除本視角後重建的投影貼近原 2D，與原始 3D 明顯衝突'
+                elif opposing_count > other_support_count:
+                    issue = 'multiview_conflict'
+                    reason = '其他視角中反對數高於支持數'
+                elif (opposing_count >= MIN_CONFLICT_VIEWS and opposing_count == other_support_count
+                      and check['status'] != 'supports_projection'):
+                    issue = 'multiview_conflict'
+                    reason = '其他視角票數相同，重建結果未確認原始 3D'
+                if issue:
+                    state = 'minor' if error <= MANUAL_REVIEW_PX else 'manual_review'
+                    _fill(item, state, f'{reason}，相差 {error:.1f} px，請人工確認',
+                          'review' if state == 'manual_review' else 'none')
+                    item['review_issue_kind'] = issue
+                else:
+                    reason = f'至少兩台其他視角支持原始 3D，相差 {error:.1f} px'
+                    if temporal['status'] == 'conflict':
+                        reason += '，原標註軌跡連續，建議預覽確認'
+                    _fill(item, 'auto_fix', reason, 'move_to_3d', True, proj['xy'])
             elif error <= MANUAL_REVIEW_PX:
                 # 擊球附近及支持不足的中等偏差先用黃色提醒，避免紫色塞滿畫面。
                 # 真正明顯而無法安全自動處理（>100px）的才排入人工檢視。
@@ -239,10 +431,11 @@ def attach_review_quality(grid, cameras_by_index, observations_by_frame,
                       f'與 3D 相差 {error:.1f} px，未達高優先人工檢視門檻；先保留原標註')
             else:
                 reason = f'與 3D 相差 {error:.1f} px，'
-                reason += '擊球點附近，暫不自動修改' if protected else '缺少兩台其他視角支持，暫不自動修改'
+                reason += '擊球點附近，暫不自動修改' if protected else '缺少兩台幾何穩定且未修正的其他視角支持，暫不自動修改'
                 _fill(item, 'manual_review', reason, 'review')
         row['review_counts'] = {
             state: sum(cell.get('review_status') == state for cell in row.get('cameras', []))
             for state in ('outside_view', 'auto_fix', 'manual_review', 'minor')
         }
     return grid
+

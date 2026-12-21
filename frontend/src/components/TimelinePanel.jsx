@@ -1186,7 +1186,7 @@ export default function TimelinePanel() {
       <div className="h-[42px] shrink-0 pl-3 pr-[104px] flex items-center gap-3 border-b border-zinc-800 bg-zinc-950 z-20 min-w-0 overflow-hidden">
         <div className="flex flex-1 basis-0 items-center gap-2 min-w-0">
           <div className="flex bg-zinc-900 border border-zinc-800 rounded-md p-0.5 gap-0.5 shrink-0">
-            {[['timeline', 'Timeline'], ['quality2d', '品質檢查'], ['projection2d', '3D/2D 比對']].map(([id, label]) => <button key={id} type="button" onClick={() => setBottomView(id)} className={`h-6 px-2.5 rounded text-[11px] font-semibold transition-colors ${bottomView === id ? 'bg-zinc-700 text-zinc-50' : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800'}`}>
+            {[['timeline', 'Timeline'], ['quality2d', '2D標註檢查/修正'], ['projection2d', '3D/2D 比對']].map(([id, label]) => <button key={id} type="button" onClick={() => setBottomView(id)} className={`h-6 px-2.5 rounded text-[11px] font-semibold transition-colors ${bottomView === id ? 'bg-zinc-700 text-zinc-50' : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800'}`}>
                 {label}
               </button>)}
           </div>
@@ -1284,3 +1284,4 @@ export default function TimelinePanel() {
       </div>
     </div>;
 }
+

@@ -12,13 +12,12 @@ function formatError(error) {
 }
 
 // 僅更新 2D 羽球 CSV；原本的 Rally、3D 與相機參數不會被覆蓋。
-export default function Dataset2DFileTools() {
-  const matchId = useAppStore(state => state.matchId);
+export default function Dataset2DFileTools({ matchId, title, onBack }) {
   const refreshAfter2DHistory = useAppStore(state => state.refreshAfter2DHistory);
   const fileRef = useRef(null);
   const originalFileRef = useRef(null);
   const originalFolderRef = useRef(null);
-  const [open, setOpen] = useState(false);
+
   const [files, setFiles] = useState([]);
   const [sourceCategory, setSourceCategory] = useState('rally-data');
   const [originalFiles, setOriginalFiles] = useState([]);
@@ -66,7 +65,7 @@ export default function Dataset2DFileTools() {
     try {
       const result = await api.uploadDatasetOriginals(matchId, sourceCategory,
         originalFiles, setSourceProgress);
-      setSourceMessage(`${result.saved_files} 個原始檔已保存，可用於 Export Dataset。`);
+      setSourceMessage(`${result.saved_files} 個原始檔已保存，可用於 「匯出資料集」。`);
       setOriginalFiles([]);
       if (originalFileRef.current) originalFileRef.current.value = '';
       if (originalFolderRef.current) originalFolderRef.current.value = '';
@@ -78,24 +77,21 @@ export default function Dataset2DFileTools() {
   };
 
   if (matchId == null) return null;
-  return <>
-    <button type="button" onClick={() => { setOpen(true); setError(''); setMessage(''); }}
-      className="shrink-0 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-200 hover:bg-zinc-800"
-      title="更新目前資料集的 2D 標註 CSV，可一次選取多個檔案">
-      Update Dataset
-    </button>
-    {open && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4">
+  return <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4">
       <div role="dialog" aria-modal="true" aria-label="更新現有資料集" className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-950 p-5 shadow-2xl text-zinc-200">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="font-semibold">Update Dataset｜更新現有資料集</h2>
-          <button type="button" disabled={busy} onClick={() => setOpen(false)} className="text-zinc-400 hover:text-white">✕</button>
+          <h2 className="font-semibold">管理資料集 ／ 更新資料集</h2>
+          <button type="button" disabled={busy} onClick={onBack} className="text-zinc-400 hover:text-white">✕</button>
+        </div>
+        <div className="mt-3 rounded border border-sky-800 px-3 py-2 text-sm text-sky-200 break-all">
+          更新對象　{title}（ID {matchId}）
         </div>
         <div className="mt-5 border-t border-zinc-800 pt-4 font-semibold text-sm">部分重傳／修正 2D CSV</div>
         <p className="mt-3 text-xs leading-6 text-zinc-400">
           目前既有資料集的部分檔案更新支援 2D CSV。一次可選多個 *_ball.csv。依檔名中的 Rally、起訖 Frame 與 View 對應到現有資料集；
           只替換那些 Rally／相機的「原始 2D」，其他 Rally、相機、3D 與影片不受影響。
           既有人工修正歷史會保留，但若原始座標已變動，受影響的舊修正將不再套用，需人工確認。
-          注意：重傳會整段取代該 Rally／Cam 的原始 CSV；新檔缺少的 Frame 也會被移除。建議先使用 Export Dataset 匯出 2D 備份。
+          注意：重傳會整段取代該 Rally／Cam 的原始 CSV；新檔缺少的 Frame 也會被移除。建議先使用 「匯出資料集」 匯出 2D 備份。
         </p>
         <input ref={fileRef} type="file" accept=".csv,text/csv" multiple disabled={busy}
           onChange={event => { setFiles(Array.from(event.target.files || [])); setError(''); setMessage(''); }}
@@ -112,7 +108,7 @@ export default function Dataset2DFileTools() {
           <h3 className="text-sm font-semibold">補回原始檔（供相同格式匯出）</h3>
           <p className="mt-2 text-xs leading-5 text-zinc-400">
             舊資料集匯入時沒有保存原始檔，無法從資料庫還原原本的 PTH、NPY 和 CSV 全部欄位。
-            可在這裡重新提供原始檔；只保存供 Export Dataset 使用，不會更動目前正在使用的 3D、相機參數或擊球資料。
+            可在這裡重新提供原始檔；只保存供 「匯出資料集」 使用，不會更動目前正在使用的 3D、相機參數或擊球資料。
             2D CSV 請使用上面的「部分重傳／修正 2D CSV」，可同步更新資料庫。
             若要完整匯出某類，請補齊該類所有原始檔，而不只是一部分。
           </p>
@@ -148,14 +144,14 @@ export default function Dataset2DFileTools() {
           </button>
         </div>
         <div className="mt-4 flex justify-end gap-2">
-          <button type="button" disabled={busy} onClick={() => setOpen(false)}
-            className="rounded border border-zinc-700 px-3 py-2 text-xs">關閉</button>
+          <button type="button" disabled={busy} onClick={onBack}
+            className="rounded border border-zinc-700 px-3 py-2 text-xs">返回管理資料集</button>
           <button type="button" disabled={busy || !files.length || invalidSelection} onClick={upload}
             className="rounded bg-indigo-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">
             {busy ? '上傳中…' : `更新選取的 ${files.length} 個檔案`}
           </button>
         </div>
       </div>
-    </div>}
-  </>;
+    </div>;
 }
+
